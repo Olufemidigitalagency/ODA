@@ -31,15 +31,12 @@ export function Navbar({ onOpenVisionModal }: NavbarProps) {
       >
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           {/* Brand Logo Link */}
-          <a href="#top" className="flex flex-col items-start group cursor-pointer">
+          <a href="#top" className="flex items-center group cursor-pointer">
             <img
               src="/logo.png"
               alt="Olufemi Digital Agency Logo"
-              className="h-7 sm:h-9 md:h-11 w-auto object-contain group-hover:scale-105 transition-transform duration-300"
+              className="h-8 sm:h-10 md:h-12 w-auto object-contain group-hover:scale-105 transition-transform duration-300"
             />
-            <span className="text-[8px] sm:text-[9px] md:text-[10px] font-mono uppercase tracking-[0.2em] text-zinc-600 font-semibold mt-0.5 leading-none">
-              OLUFEMI DIGITAL AGENCY
-            </span>
           </a>
 
           {/* Desktop Nav Links */}

@@ -1,7 +1,7 @@
 'use client';
 
 import { motion, Variants } from 'framer-motion';
-import { ArrowDownRight, MoveRight, Sparkles } from 'lucide-react';
+import { ArrowDownRight, MoveRight } from 'lucide-react';
 
 interface HeroSectionProps {
   onOpenVisionModal: () => void;
@@ -9,10 +9,9 @@ interface HeroSectionProps {
 
 export function HeroSection({ onOpenVisionModal }: HeroSectionProps) {
   const letters = [
-    { char: 'O', src: '/logo-letter-o.png', isDot: false },
-    { char: 'D', src: '/logo-letter-d.png', isDot: false },
-    { char: 'A', src: '/logo-letter-a.png', isDot: false },
-    { char: '.', src: '/logo-letter-dot.png', isDot: true },
+    { char: 'O', src: '/logo-letter-o.png' },
+    { char: 'D', src: '/logo-letter-d.png' },
+    { char: 'A', src: '/logo-letter-a.png' },
   ];
 
   const containerVariants: Variants = {
@@ -48,18 +47,8 @@ export function HeroSection({ onOpenVisionModal }: HeroSectionProps) {
 
   return (
     <section id="top" className="relative min-h-screen pt-32 pb-20 px-6 md:px-12 flex flex-col justify-between overflow-hidden bg-white bg-noise">
-      {/* Background Micro-Dot Grid (Matching user design) */}
+      {/* Background Micro-Dot Grid */}
       <div className="absolute inset-0 bg-dots opacity-60 pointer-events-none" />
-
-      {/* Large Giant Faint ODA Watermark in Background (Matching user design) */}
-      <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none overflow-hidden z-0">
-        <img
-          src="/logo.png"
-          alt=""
-          aria-hidden="true"
-          className="w-[92%] max-w-6xl object-contain opacity-[0.045]"
-        />
-      </div>
 
       {/* Ambient Pulsing Futuristic Radial Glow */}
       <motion.div
@@ -77,18 +66,6 @@ export function HeroSection({ onOpenVisionModal }: HeroSectionProps) {
 
       <div className="max-w-7xl mx-auto w-full flex-1 flex flex-col justify-center my-auto relative z-10">
         <div className="space-y-6">
-          {/* Top Tagline Badge */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="flex items-center gap-2"
-          >
-            <span className="px-3.5 py-1.5 rounded-full bg-zinc-100 border border-zinc-200 text-[11px] font-mono uppercase tracking-[0.25em] text-zinc-700 font-semibold flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-zinc-900 animate-spin" style={{ animationDuration: '6s' }} />
-              OLUFEMI DIGITAL AGENCY
-            </span>
-          </motion.div>
 
           {/* Futuristic Block ODA Animation using Exact Logo Lettermarks */}
           <div className="relative inline-block py-2">
@@ -96,7 +73,7 @@ export function HeroSection({ onOpenVisionModal }: HeroSectionProps) {
               variants={containerVariants}
               initial="hidden"
               animate="visible"
-              className="flex items-end gap-3 sm:gap-5 md:gap-8 lg:gap-10 select-none"
+              className="flex items-end gap-2 sm:gap-3 md:gap-4 lg:gap-5 select-none"
             >
               {letters.map((item, index) => (
                 <motion.div
@@ -112,11 +89,7 @@ export function HeroSection({ onOpenVisionModal }: HeroSectionProps) {
                   <img
                     src={item.src}
                     alt={item.char}
-                    className={
-                      item.isDot
-                        ? 'h-[2.8rem] sm:h-[4.2rem] md:h-[6.2rem] lg:h-[7.8rem] xl:h-[9rem] w-auto object-contain mb-1 sm:mb-2 md:mb-3'
-                        : 'h-[5.5rem] sm:h-[8.5rem] md:h-[12.5rem] lg:h-[15.5rem] xl:h-[18rem] w-auto object-contain'
-                    }
+                    className="h-[5.5rem] sm:h-[8.5rem] md:h-[12.5rem] lg:h-[15.5rem] xl:h-[18rem] w-auto object-contain"
                   />
                 </motion.div>
               ))}
