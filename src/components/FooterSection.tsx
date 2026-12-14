@@ -85,7 +85,7 @@ ${details}`;
     const whatsappUrl = `https://wa.me/${cleanNumber}?text=${encodeURIComponent(formattedMessage)}`;
 
     // Open WhatsApp tab
-    window.open(whatsappUrl, '_blank');
+    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
 
     setSubmitted(true);
     setTimeout(() => {

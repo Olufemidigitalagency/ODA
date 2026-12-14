@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Upload, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { uploadMediaFile } from '../lib/data-store';
 import { Project } from '../lib/supabase/types';
+import { isSafeMediaUrl } from '../lib/media-validation';
 
 interface AddProjectModalProps {
   isOpen: boolean;
@@ -22,16 +23,19 @@ export function AddProjectModal({ isOpen, onClose, onProjectAdded }: AddProjectM
   const [imageUrl, setImageUrl] = useState('');
   const [uploading, setUploading] = useState(false);
 
+  const [uploadError, setUploadError] = useState('');
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setUploading(true);
+    setUploadError('');
     try {
       const url = await uploadMediaFile(file);
       setImageUrl(url);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setUploadError(err?.message || 'Unable to upload file.');
     } finally {
       setUploading(false);
     }
@@ -40,6 +44,10 @@ export function AddProjectModal({ isOpen, onClose, onProjectAdded }: AddProjectM
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title || !description) return;
+    if (imageUrl && !isSafeMediaUrl(imageUrl)) {
+      setUploadError('Invalid cover image URL.');
+      return;
+    }
 
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
     const tags = tagsInput.split(',').map((t) => t.trim()).filter(Boolean);
@@ -146,6 +154,9 @@ export function AddProjectModal({ isOpen, onClose, onProjectAdded }: AddProjectM
                   className="w-full px-4 py-3 rounded-xl bg-zinc-900 border border-zinc-800 text-white focus:outline-none focus:border-white transition-colors text-sm"
                 />
               </div>
+              {uploadError && (
+                <p className="text-xs font-mono text-red-400 mt-2">{uploadError}</p>
+              )}
             </div>
 
             <div>
@@ -183,7 +194,7 @@ export function AddProjectModal({ isOpen, onClose, onProjectAdded }: AddProjectM
               <div className="border-2 border-dashed border-zinc-800 hover:border-zinc-600 rounded-2xl p-6 text-center bg-zinc-950 transition-colors relative">
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
                   onChange={handleFileUpload}
                   className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                 />
@@ -207,6 +218,9 @@ export function AddProjectModal({ isOpen, onClose, onProjectAdded }: AddProjectM
                   </div>
                 )}
               </div>
+              {uploadError && (
+                <p className="text-xs font-mono text-red-400 mt-2">{uploadError}</p>
+              )}
             </div>
 
             <div className="pt-4 flex items-center justify-end gap-3">

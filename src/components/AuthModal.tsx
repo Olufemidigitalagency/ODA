@@ -25,13 +25,8 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
 
     const supabase = createClient();
     if (!supabase) {
-      // Demo simulated auth mode if Supabase env vars aren't set yet
-      setTimeout(() => {
-        setLoading(false);
-        const demoUser = { email, id: `demo-${Date.now()}` };
-        onAuthSuccess(demoUser);
-        onClose();
-      }, 600);
+      setLoading(false);
+      setMessage({ type: 'error', text: 'Authentication service is not configured.' });
       return;
     }
 
@@ -106,7 +101,7 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
                 <input
                   type="email"
                   required
-                  placeholder="client@oda.studio"
+                  placeholder="you@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full pl-11 pr-4 py-3 rounded-xl bg-zinc-900 border border-zinc-800 text-white placeholder-zinc-600 focus:outline-none focus:border-white transition-colors text-sm"

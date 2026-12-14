@@ -1,5 +1,6 @@
 import { createClient } from './supabase/client';
 import { Project, Review } from './supabase/types';
+import { validateMediaFile } from './media-validation';
 
 export interface VisionQuestionnaire {
   id: string;
@@ -473,23 +474,8 @@ export async function fetchVisionQuestionnaires(): Promise<VisionQuestionnaire[]
     }
   }
 
-  const initialBriefs: VisionQuestionnaire[] = [
-    {
-      id: 'q1000000-0000-4000-a000-000000000001',
-      client_name: 'Evelyn Vance',
-      email: 'evelyn@maisonnoir.com',
-      brand_name: 'Maison Noir',
-      services_requested: ['Photography', 'Videography'],
-      vision_description: 'High fashion campaign photography and behind the scenes documentary video for Paris Fashion Week.',
-      estimated_budget: 'Custom',
-      preferred_timeline: 'Within 2-4 Weeks',
-      status: 'new',
-      created_at: new Date().toISOString()
-    }
-  ];
-
   if (items.length === 0) {
-    items = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, initialBriefs);
+    items = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []);
   } else {
     const local = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []);
     const merged = [...items];
@@ -551,11 +537,15 @@ export async function deleteQuestionnaireFromDatabase(id: string): Promise<boole
 }
 
 export async function uploadMediaFile(file: File): Promise<string> {
+  const validation = validateMediaFile(file);
+  if (!validation.valid || !validation.extension) {
+    throw new Error(validation.error || 'Invalid media file.');
+  }
+
   const supabase = createClient();
   if (supabase) {
     try {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
+      const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${validation.extension}`;
       const filePath = `uploads/${fileName}`;
 
       const { error: uploadError } = await supabase.storage

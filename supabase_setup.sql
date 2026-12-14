@@ -10,43 +10,12 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- --------------------------------------------------------
--- 0. AUTOMATIC ADMIN USER CREATION IN SUPABASE AUTH
--- Creates pre-confirmed default admin: femikolawole142@gmail.com / Olufemikolawole7236*
+-- 0. ADMIN USER SETUP (DO NOT HARDCODE CREDENTIALS IN SQL)
+-- Create your admin account in Supabase Dashboard:
+--   Authentication -> Users -> Add user
+-- Then promote that user's role in public.profiles:
+--   UPDATE public.profiles SET role = 'admin' WHERE email = 'your-admin-email';
 -- --------------------------------------------------------
-INSERT INTO auth.users (
-    instance_id,
-    id,
-    aud,
-    role,
-    email,
-    encrypted_password,
-    email_confirmed_at,
-    recovery_sent_at,
-    last_sign_in_at,
-    raw_app_meta_data,
-    raw_user_meta_data,
-    is_super_admin,
-    created_at,
-    updated_at
-)
-SELECT
-    '00000000-0000-0000-0000-000000000000',
-    gen_random_uuid(),
-    'authenticated',
-    'authenticated',
-    'femikolawole142@gmail.com',
-    crypt('Olufemikolawole7236*', gen_salt('bf')),
-    now(),
-    now(),
-    now(),
-    '{"provider":"email","providers":["email"]}',
-    '{"full_name":"Olufemi Kolawole"}',
-    false,
-    now(),
-    now()
-WHERE NOT EXISTS (
-    SELECT 1 FROM auth.users WHERE email = 'femikolawole142@gmail.com'
-);
 
 -- --------------------------------------------------------
 -- 1. PROJECTS TABLE
@@ -121,7 +90,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     email VARCHAR(255) NOT NULL,
     full_name VARCHAR(255),
-    role VARCHAR(50) DEFAULT 'admin', -- Set to admin by default for main agency owner
+    role VARCHAR(50) DEFAULT 'client', -- Explicit promotion required for 'admin' access
     avatar_url TEXT,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
@@ -135,7 +104,7 @@ BEGIN
         new.email,
         coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
         new.raw_user_meta_data->>'avatar_url',
-        'admin' -- Default new registrations as admin for ODA portal management
+        'client' -- Least-privilege default; promote admins explicitly in public.profiles
     )
     ON CONFLICT (id) DO UPDATE SET
         email = EXCLUDED.email;
@@ -157,26 +126,52 @@ ALTER TABLE public.reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vision_questionnaires ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
--- Projects Policies: Public read, Authenticated Admin insert/update/delete
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN AS $$
+BEGIN
+    RETURN EXISTS (
+        SELECT 1 FROM public.profiles
+        WHERE id = auth.uid() AND role = 'admin'
+    );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER STABLE;
+
+DROP POLICY IF EXISTS "Users can view own profile" ON public.profiles;
+CREATE POLICY "Users can view own profile" ON public.profiles
+    FOR SELECT USING (auth.uid() = id);
+
+-- Projects Policies: Public read, Admin-only insert/update/delete
 DROP POLICY IF EXISTS "Public can view projects" ON public.projects;
 CREATE POLICY "Public can view projects" ON public.projects FOR SELECT USING (true);
 
 DROP POLICY IF EXISTS "Authenticated users can manage projects" ON public.projects;
-CREATE POLICY "Authenticated users can manage projects" ON public.projects FOR ALL USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "Admins can manage projects" ON public.projects;
+CREATE POLICY "Admins can manage projects" ON public.projects
+    FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
--- Reviews Policies: Public read approved reviews, Authenticated Admin manage all
+-- Reviews Policies: Public read approved reviews, Admin-only manage all
 DROP POLICY IF EXISTS "Public can view approved reviews" ON public.reviews;
-CREATE POLICY "Public can view approved reviews" ON public.reviews FOR SELECT USING (true);
+CREATE POLICY "Public can view approved reviews" ON public.reviews
+    FOR SELECT USING (approved = true OR public.is_admin());
 
 DROP POLICY IF EXISTS "Authenticated users can manage reviews" ON public.reviews;
-CREATE POLICY "Authenticated users can manage reviews" ON public.reviews FOR ALL USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "Admins can manage reviews" ON public.reviews;
+CREATE POLICY "Admins can manage reviews" ON public.reviews
+    FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
--- Vision Questionnaires Policies: Public insert, Authenticated Admin view & manage
+-- Vision Questionnaires Policies: Public insert, Admin-only view & manage
 DROP POLICY IF EXISTS "Anyone can submit vision questionnaire" ON public.vision_questionnaires;
-CREATE POLICY "Anyone can submit vision questionnaire" ON public.vision_questionnaires FOR INSERT WITH CHECK (true);
+CREATE POLICY "Anyone can submit vision questionnaire" ON public.vision_questionnaires
+    FOR INSERT WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Authenticated users can view vision questionnaires" ON public.vision_questionnaires;
-CREATE POLICY "Authenticated users can view vision questionnaires" ON public.vision_questionnaires FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins can view vision questionnaires" ON public.vision_questionnaires;
+CREATE POLICY "Admins can view vision questionnaires" ON public.vision_questionnaires
+    FOR SELECT USING (public.is_admin());
+
+DROP POLICY IF EXISTS "Admins can manage vision questionnaires" ON public.vision_questionnaires;
+CREATE POLICY "Admins can manage vision questionnaires" ON public.vision_questionnaires
+    FOR DELETE USING (public.is_admin());
 
 -- --------------------------------------------------------
 -- 6. STORAGE BUCKET FOR MEDIA & UPLOADS
@@ -186,10 +181,17 @@ VALUES ('oda-assets', 'oda-assets', true)
 ON CONFLICT (id) DO NOTHING;
 
 DROP POLICY IF EXISTS "Public can view oda-assets" ON storage.objects;
-CREATE POLICY "Public can view oda-assets" ON storage.objects FOR SELECT USING (bucket_id = 'oda-assets');
+CREATE POLICY "Public can view oda-assets" ON storage.objects
+    FOR SELECT USING (bucket_id = 'oda-assets');
 
 DROP POLICY IF EXISTS "Anyone can upload to oda-assets" ON storage.objects;
-CREATE POLICY "Anyone can upload to oda-assets" ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'oda-assets');
+DROP POLICY IF EXISTS "Admins can upload to oda-assets" ON storage.objects;
+CREATE POLICY "Admins can upload to oda-assets" ON storage.objects
+    FOR INSERT WITH CHECK (bucket_id = 'oda-assets' AND public.is_admin());
+
+DROP POLICY IF EXISTS "Admins can delete from oda-assets" ON storage.objects;
+CREATE POLICY "Admins can delete from oda-assets" ON storage.objects
+    FOR DELETE USING (bucket_id = 'oda-assets' AND public.is_admin());
 
 -- --------------------------------------------------------
 -- 7. SEED DATA FOR OLUFEMI DIGITAL AGENCY (ODA)

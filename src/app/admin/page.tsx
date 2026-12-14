@@ -17,6 +17,7 @@ import {
   uploadMediaFile, VisionQuestionnaire
 } from '../../lib/data-store';
 import { createClient } from '../../lib/supabase/client';
+import { isSafeMediaUrl } from '../../lib/media-validation';
 import { ConfirmModal } from '../../components/ConfirmModal';
 
 export default function AdminPage() {
@@ -94,24 +95,67 @@ export default function AdminPage() {
   const [revAvatar, setRevAvatar] = useState('');
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
-  // Initial Check Auth & Load Data
+  const [authChecking, setAuthChecking] = useState(true);
+
+  // Initial Check Auth (never loads private CMS data until authenticated)
   useEffect(() => {
-    const supabase = createClient();
-    if (supabase) {
-      supabase.auth.getUser().then(({ data }) => {
-        if (data?.user) {
-          setUser(data.user);
-          setIsAuthenticated(true);
+    let active = true;
+
+    async function verifySession() {
+      try {
+        const res = await fetch('/api/admin/session', { cache: 'no-store' });
+        if (res.ok) {
+          const sessionData = await res.json();
+          if (sessionData?.authenticated && active) {
+            setUser({ email: sessionData.email });
+            setIsAuthenticated(true);
+            return;
+          }
         }
-      });
-    } else {
-      const localSession = sessionStorage.getItem('oda_admin_session');
-      if (localSession === 'authenticated') {
-        setIsAuthenticated(true);
+      } catch {
+        // Ignore and fall through to Supabase session check
+      }
+
+      const supabase = createClient();
+      if (supabase) {
+        try {
+          const { data } = await supabase.auth.getUser();
+          if (data?.user) {
+            const { data: profile } = await supabase
+              .from('profiles')
+              .select('role')
+              .eq('id', data.user.id)
+              .maybeSingle();
+
+            if (profile?.role === 'admin') {
+              if (active) {
+                setUser(data.user);
+                setIsAuthenticated(true);
+              }
+            } else {
+              await supabase.auth.signOut();
+            }
+          }
+        } catch {
+          // Not authenticated
+        }
       }
     }
-    loadData();
+
+    verifySession().finally(() => {
+      if (active) setAuthChecking(false);
+    });
+
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      loadData();
+    }
+  }, [isAuthenticated]);
 
   async function loadData() {
     setIsRefreshing(true);
@@ -131,8 +175,100 @@ export default function AdminPage() {
     }
   }
 
-  const [isSignUpMode, setIsSignUpMode] = useState(false);
-  const [authSuccessMessage, setAuthSuccessMessage] = useState('');
+  // Handle Login via Supabase Auth (admin role verified) or Server-Side Cookie Session
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthError('');
+
+    const normalizedEmail = authEmail.trim().toLowerCase();
+    if (!normalizedEmail || authPassword.length < 6) {
+      setAuthError('Valid email and password (at least 6 characters) are required.');
+      setAuthLoading(false);
+      return;
+    }
+
+    try {
+      const supabase = createClient();
+      if (supabase) {
+        let nonAdminSupabaseAccount = false;
+        try {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: normalizedEmail,
+            password: authPassword,
+          });
+
+          if (!error && data.user) {
+            const { data: profile } = await supabase
+              .from('profiles')
+              .select('role')
+              .eq('id', data.user.id)
+              .maybeSingle();
+
+            if (profile?.role === 'admin') {
+              setUser(data.user);
+              setIsAuthenticated(true);
+              setAuthPassword('');
+              return;
+            }
+
+            await supabase.auth.signOut();
+            nonAdminSupabaseAccount = true;
+          }
+        } catch {
+          // Fall through to server-side admin session verification
+        }
+
+        if (nonAdminSupabaseAccount) {
+          setAuthError('Access denied. This account does not have admin privileges.');
+          return;
+        }
+      }
+
+      const res = await fetch('/api/admin/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail, password: authPassword }),
+      });
+
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok && payload?.authenticated) {
+        setUser({ email: payload.email });
+        setIsAuthenticated(true);
+        setAuthPassword('');
+        return;
+      }
+
+      if (res.status === 429) {
+        setAuthError(payload?.error || 'Too many failed attempts. Please wait before trying again.');
+      } else if (res.status === 503 && !supabase) {
+        setAuthError('Admin login is not configured on the server. Set ADMIN_EMAIL and ADMIN_PASSWORD in .env.');
+      } else {
+        setAuthError('Invalid admin email or password.');
+      }
+    } catch {
+      setAuthError('Unable to verify credentials. Please try again.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/admin/session', { method: 'DELETE' });
+    } catch {
+      // Ignore network errors on logout
+    }
+    const supabase = createClient();
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setUser(null);
+    setProjects([]);
+    setReviews([]);
+    setQuestionnaires([]);
+    setIsAuthenticated(false);
+  };
 
   // Reset Project Form State
   const resetProjectForm = () => {
@@ -158,107 +294,6 @@ export default function AdminPage() {
     setEditingReview(null);
   };
 
-  const isValidAdminCredentials = (email: string, pass: string) => {
-    const inputEmail = email.trim().toLowerCase();
-
-    // 1. Check ENV variables if set
-    const envEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL?.trim().toLowerCase();
-    const envPass = process.env.NEXT_PUBLIC_ADMIN_PASSWORD;
-    if (envEmail && envPass && inputEmail === envEmail && pass === envPass) {
-      return true;
-    }
-
-    // 2. Check Master Owner credentials
-    if (inputEmail === 'femikolawole142@gmail.com' && pass === 'Olufemikolawole7236*') {
-      return true;
-    }
-
-    // 3. Check Agency default credentials
-    if (inputEmail === 'admin@oda.studio' && pass === 'admin123456') {
-      return true;
-    }
-
-    return false;
-  };
-
-  // Handle Login / Sign Up
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthLoading(true);
-    setAuthError('');
-    setAuthSuccessMessage('');
-
-    if (authPassword.length < 6) {
-      setAuthError('Password must be at least 6 characters long.');
-      setAuthLoading(false);
-      return;
-    }
-
-    const supabase = createClient();
-    if (supabase) {
-      try {
-        if (isSignUpMode) {
-          const { data, error } = await supabase.auth.signUp({
-            email: authEmail,
-            password: authPassword,
-          });
-          if (error) throw error;
-
-          if (data.session) {
-            setUser(data.user);
-            setIsAuthenticated(true);
-            setAuthSuccessMessage('Admin account created & authenticated!');
-          } else if (data.user) {
-            setIsAuthenticated(true);
-            setAuthSuccessMessage('Admin account created! You are logged in.');
-          }
-        } else {
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: authEmail,
-            password: authPassword,
-          });
-          if (error) throw error;
-          if (data.user) {
-            setUser(data.user);
-            setIsAuthenticated(true);
-          }
-        }
-      } catch (err: any) {
-        if (isValidAdminCredentials(authEmail, authPassword)) {
-          setIsAuthenticated(true);
-          sessionStorage.setItem('oda_admin_session', 'authenticated');
-          setAuthError('');
-        } else if (err.message === 'Invalid login credentials') {
-          setAuthError('Invalid credentials. If you haven\'t created your admin user in Supabase yet, click "Register Admin Account" below.');
-        } else if (err.message?.toLowerCase().includes('email logins are disabled') || err.message?.toLowerCase().includes('disabled')) {
-          setAuthError('Email logins are disabled in Supabase. You can log in using your master admin credentials, or enable Email Provider in Supabase Dashboard -> Authentication -> Providers -> Email.');
-        } else {
-          setAuthError(err.message || 'Authentication failed');
-        }
-      } finally {
-        setAuthLoading(false);
-      }
-    } else {
-      if (isValidAdminCredentials(authEmail, authPassword)) {
-        setIsAuthenticated(true);
-        sessionStorage.setItem('oda_admin_session', 'authenticated');
-      } else {
-        setAuthError('Invalid admin email or password');
-      }
-      setAuthLoading(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    const supabase = createClient();
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
-    sessionStorage.removeItem('oda_admin_session');
-    setUser(null);
-    setIsAuthenticated(false);
-  };
-
   // Add Project Execution with Strict Image Validation Rule
   const submitProject = async () => {
     if (!projTitle || !projDesc) return;
@@ -273,7 +308,25 @@ export default function AdminPage() {
       return;
     }
 
+    if (projVideoUrl && !isSafeMediaUrl(projVideoUrl)) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Invalid Video URL',
+        message: 'Video URL must use https://, http://, or a valid local path.',
+      });
+      return;
+    }
+
     const slug = projTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
+    if (projVideoUrl && !isSafeMediaUrl(projVideoUrl)) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Invalid Video URL',
+        message: 'Video URL must use https://, http://, or a valid local path.',
+      });
+      return;
+    }
+
     const tags = projTags.split(',').map((t) => t.trim()).filter(Boolean);
     const finalGallery = projGalleryImages.length > 0 ? projGalleryImages : [finalImg];
 
@@ -345,6 +398,15 @@ export default function AdminPage() {
         isOpen: true,
         title: 'Image Required to Save Project',
         message: 'A project MUST have at least 1 primary cover image or gallery image before it can be saved. Please upload an image first.',
+      });
+      return;
+    }
+
+    if (projVideoUrl && !isSafeMediaUrl(projVideoUrl)) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Invalid Video URL',
+        message: 'Video URL must use https://, http://, or a valid local path.',
       });
       return;
     }
@@ -422,8 +484,12 @@ export default function AdminPage() {
     try {
       const url = await uploadMediaFile(file);
       setRevAvatar(url);
-    } catch (err) {
-      console.error('Avatar upload error', err);
+    } catch (err: any) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Upload Failed',
+        message: err?.message || 'Unable to upload avatar image.',
+      });
     } finally {
       setUploadingAvatar(false);
     }
@@ -432,6 +498,15 @@ export default function AdminPage() {
   // Add Review
   const submitReview = async () => {
     if (!revAuthor || !revContent) return;
+
+    if (revAvatar && !isSafeMediaUrl(revAvatar)) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Invalid Avatar URL',
+        message: 'Avatar URL must use https://, http://, or a valid image upload.',
+      });
+      return;
+    }
 
     const created = await saveReviewToDatabase({
       author_name: revAuthor,
@@ -474,6 +549,15 @@ export default function AdminPage() {
 
   const submitEditReview = async () => {
     if (!editingReview || !revAuthor || !revContent) return;
+
+    if (revAvatar && !isSafeMediaUrl(revAvatar)) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Invalid Avatar URL',
+        message: 'Avatar URL must use https://, http://, or a valid image upload.',
+      });
+      return;
+    }
 
     const updated = await updateReviewInDatabase(editingReview.id, {
       author_name: revAuthor,
@@ -550,8 +634,12 @@ export default function AdminPage() {
       if (!projGalleryImages.includes(url)) {
         setProjGalleryImages((prev) => [...prev, url].slice(0, 5));
       }
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Upload Failed',
+        message: err?.message || 'Unable to upload cover image.',
+      });
     } finally {
       setUploadingProj(false);
     }
@@ -576,8 +664,12 @@ export default function AdminPage() {
       if (!projImageUrl && urls.length > 0) {
         setProjImageUrl(urls[0]);
       }
-    } catch (err) {
-      console.error('Gallery image upload failed', err);
+    } catch (err: any) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Upload Failed',
+        message: err?.message || 'Unable to upload gallery image.',
+      });
     } finally {
       setUploadingGallery(false);
     }
@@ -596,12 +688,25 @@ export default function AdminPage() {
     try {
       const url = await uploadMediaFile(file);
       setProjVideoUrl(url);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setWarningModal({
+        isOpen: true,
+        title: 'Upload Failed',
+        message: err?.message || 'Unable to upload video file.',
+      });
     } finally {
       setUploadingVideo(false);
     }
   };
+
+  // Loading session check state
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-white text-zinc-900 flex items-center justify-center p-6 bg-noise">
+        <Loader2 className="w-6 h-6 animate-spin text-zinc-900" />
+      </div>
+    );
+  }
 
   // Unauthenticated Login View
   if (!isAuthenticated) {
@@ -615,18 +720,12 @@ export default function AdminPage() {
           <div className="text-center">
             <img src="/logo.png" alt="Olufemi Digital Agency Logo" className="h-12 w-auto mx-auto mb-3 object-contain" />
             <h1 className="text-xl font-bold uppercase text-zinc-900 mt-2">
-              {isSignUpMode ? 'REGISTER ADMIN ACCOUNT' : 'ADMIN PORTAL LOGIN'}
+              ADMIN PORTAL LOGIN
             </h1>
             <p className="text-xs font-mono text-zinc-600 mt-1">
-              {isSignUpMode ? 'Create your official agency owner credentials' : 'Sign in to manage projects, reviews & vision briefs'}
+              Sign in to manage projects, reviews &amp; vision briefs
             </p>
           </div>
-
-          {authSuccessMessage && (
-            <div className="p-3 bg-green-50 border border-green-200 text-green-700 rounded-xl text-xs font-mono text-center">
-              {authSuccessMessage}
-            </div>
-          )}
 
           {authError && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-mono text-center">
@@ -642,7 +741,8 @@ export default function AdminPage() {
                 <input
                   type="email"
                   required
-                  placeholder="femikolawole142@gmail.com"
+                  autoComplete="email"
+                  placeholder="Enter admin email"
                   value={authEmail}
                   onChange={(e) => setAuthEmail(e.target.value)}
                   className="w-full pl-11 pr-4 py-3 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-black transition-colors text-sm"
@@ -657,6 +757,7 @@ export default function AdminPage() {
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
+                  autoComplete="current-password"
                   placeholder="••••••••"
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
@@ -684,8 +785,6 @@ export default function AdminPage() {
             >
               {authLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin text-white" />
-              ) : isSignUpMode ? (
-                'Create Admin Account'
               ) : (
                 'Enter Admin Dashboard'
               )}
@@ -693,18 +792,6 @@ export default function AdminPage() {
           </form>
 
           <div className="text-center pt-2 space-y-3 border-t border-zinc-100">
-            <button
-              type="button"
-              onClick={() => {
-                setIsSignUpMode(!isSignUpMode);
-                setAuthError('');
-                setAuthSuccessMessage('');
-              }}
-              className="text-xs text-zinc-600 hover:text-black underline underline-offset-4 transition-colors font-mono cursor-pointer"
-            >
-              {isSignUpMode ? 'Already registered? Sign In to Admin' : 'First time setting up? Register Admin Account'}
-            </button>
-
             <Link href="/" className="text-xs text-zinc-600 hover:text-black font-mono flex items-center justify-center gap-1.5 pt-1">
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Public Website</span>
@@ -1100,7 +1187,7 @@ export default function AdminPage() {
               <div>
                 <label className="block text-xs uppercase font-mono text-zinc-600 mb-1">MAIN COVER IMAGE UPLOAD *</label>
                 <div className="border border-dashed border-zinc-300 p-4 rounded-xl text-center relative bg-zinc-50">
-                  <input type="file" accept="image/*" onChange={handleProjectImageUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleProjectImageUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
                   {uploadingProj ? (
                     <div className="flex items-center justify-center gap-2 py-2">
                       <Loader2 className="w-5 h-5 animate-spin text-zinc-900" />
@@ -1136,7 +1223,7 @@ export default function AdminPage() {
                   <div className="border border-dashed border-zinc-300 p-3.5 rounded-xl text-center relative bg-zinc-50 hover:border-zinc-400 transition-colors mb-3">
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       multiple
                       onChange={handleGalleryImageUpload}
                       className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
@@ -1193,7 +1280,7 @@ export default function AdminPage() {
                     <div className="border border-dashed border-zinc-300 p-3 rounded-xl text-center relative bg-white">
                       <input
                         type="file"
-                        accept="video/mp4,video/webm,video/ogg"
+                        accept="video/mp4,video/webm,video/quicktime"
                         onChange={handleVideoFileUpload}
                         className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                       />
@@ -1345,7 +1432,7 @@ export default function AdminPage() {
               <div>
                 <label className="block text-xs uppercase font-mono text-zinc-600 mb-1">MAIN COVER IMAGE UPLOAD *</label>
                 <div className="border border-dashed border-zinc-300 p-4 rounded-xl text-center relative bg-zinc-50">
-                  <input type="file" accept="image/*" onChange={handleProjectImageUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleProjectImageUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
                   {uploadingProj ? (
                     <div className="flex items-center justify-center gap-2 py-2">
                       <Loader2 className="w-5 h-5 animate-spin text-zinc-900" />
@@ -1381,7 +1468,7 @@ export default function AdminPage() {
                   <div className="border border-dashed border-zinc-300 p-3.5 rounded-xl text-center relative bg-zinc-50 hover:border-zinc-400 transition-colors mb-3">
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       multiple
                       onChange={handleGalleryImageUpload}
                       className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
@@ -1438,7 +1525,7 @@ export default function AdminPage() {
                     <div className="border border-dashed border-zinc-300 p-3 rounded-xl text-center relative bg-white">
                       <input
                         type="file"
-                        accept="video/mp4,video/webm,video/ogg"
+                        accept="video/mp4,video/webm,video/quicktime"
                         onChange={handleVideoFileUpload}
                         className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                       />
@@ -1543,7 +1630,7 @@ export default function AdminPage() {
                 <label className="block text-xs uppercase font-mono text-zinc-600 mb-1">AVATAR IMAGE</label>
                 <div className="space-y-2">
                   <div className="border border-dashed border-zinc-300 p-3 rounded-xl text-center relative bg-zinc-50">
-                    <input type="file" accept="image/*" onChange={handleAvatarUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
+                    <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAvatarUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
                     {uploadingAvatar ? (
                       <div className="flex items-center justify-center gap-2 py-1">
                         <Loader2 className="w-4 h-4 animate-spin text-zinc-900" />
@@ -1648,7 +1735,7 @@ export default function AdminPage() {
                 <label className="block text-xs uppercase font-mono text-zinc-600 mb-1">AVATAR IMAGE</label>
                 <div className="space-y-2">
                   <div className="border border-dashed border-zinc-300 p-3 rounded-xl text-center relative bg-zinc-50">
-                    <input type="file" accept="image/*" onChange={handleAvatarUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
+                    <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAvatarUpload} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
                     {uploadingAvatar ? (
                       <div className="flex items-center justify-center gap-2 py-1">
                         <Loader2 className="w-4 h-4 animate-spin text-zinc-900" />

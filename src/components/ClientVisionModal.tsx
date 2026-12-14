@@ -85,7 +85,7 @@ ${visionDescription}
     const cleanNumber = whatsappNumber.replace(/[^0-9]/g, '');
     const whatsappUrl = `https://wa.me/${cleanNumber}?text=${encodeURIComponent(message)}`;
 
-    window.open(whatsappUrl, '_blank');
+    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
 
     setIsSubmitting(false);
     setIsSubmitted(true);
@@ -286,7 +286,7 @@ ${visionDescription}
                         <input
                           type="text"
                           required
-                          placeholder="Olufemi Davies"
+                          placeholder="Your full name"
                           value={clientName}
                           onChange={(e) => setClientName(e.target.value)}
                           className="w-full px-4 py-3 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-black transition-colors text-sm"
@@ -300,7 +300,7 @@ ${visionDescription}
                         <input
                           type="email"
                           required
-                          placeholder="client@brand.com"
+                          placeholder="you@company.com"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           className="w-full px-4 py-3 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-black transition-colors text-sm"
@@ -395,7 +395,7 @@ ${visionDescription}
                     const message = formatVisionBriefForWhatsApp();
                     const whatsappNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '2348068957236';
                     const cleanNumber = whatsappNumber.replace(/[^0-9]/g, '');
-                    window.open(`https://wa.me/${cleanNumber}?text=${encodeURIComponent(message)}`, '_blank');
+                    window.open(`https://wa.me/${cleanNumber}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
                   }}
                   className="px-6 py-3.5 rounded-full bg-green-600 text-white font-semibold text-xs uppercase tracking-wider hover:bg-green-700 transition-all flex items-center gap-2 shadow-md cursor-pointer"
                 >
