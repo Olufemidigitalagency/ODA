@@ -213,7 +213,9 @@ export default function AdminPage() {
             }
 
             await supabase.auth.signOut();
-            nonAdminSupabaseAccount = true;
+            if (profile && profile.role !== 'admin') {
+              nonAdminSupabaseAccount = true;
+            }
           }
         } catch {
           // Fall through to server-side admin session verification
@@ -241,7 +243,7 @@ export default function AdminPage() {
 
       if (res.status === 429) {
         setAuthError(payload?.error || 'Too many failed attempts. Please wait before trying again.');
-      } else if (res.status === 503 && !supabase) {
+      } else if (res.status === 503) {
         setAuthError('Authentication is currently unavailable. Please try again later.');
       } else {
         setAuthError('Invalid email or password.');
