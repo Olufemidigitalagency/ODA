@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
 
   if (!isServerAdminConfigured()) {
     return NextResponse.json(
-      { error: 'Server admin credentials are not configured.' },
+      { error: 'Authentication service is currently unavailable.' },
       { status: 503, headers: NO_STORE_HEADERS }
     );
   }
@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
   if (!verifyServerAdminCredentials(email, password)) {
     recordFailedLoginAttempt(ip);
     return NextResponse.json(
-      { error: 'Invalid admin email or password.' },
+      { error: 'Invalid email or password.' },
       { status: 401, headers: NO_STORE_HEADERS }
     );
   }

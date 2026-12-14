@@ -220,7 +220,7 @@ export default function AdminPage() {
         }
 
         if (nonAdminSupabaseAccount) {
-          setAuthError('Access denied. This account does not have admin privileges.');
+          setAuthError('Invalid email or password.');
           return;
         }
       }
@@ -242,9 +242,9 @@ export default function AdminPage() {
       if (res.status === 429) {
         setAuthError(payload?.error || 'Too many failed attempts. Please wait before trying again.');
       } else if (res.status === 503 && !supabase) {
-        setAuthError('Admin login is not configured on the server. Set ADMIN_EMAIL and ADMIN_PASSWORD in .env.');
+        setAuthError('Authentication is currently unavailable. Please try again later.');
       } else {
-        setAuthError('Invalid admin email or password.');
+        setAuthError('Invalid email or password.');
       }
     } catch {
       setAuthError('Unable to verify credentials. Please try again.');

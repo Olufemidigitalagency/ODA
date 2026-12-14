@@ -26,7 +26,7 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
     const supabase = createClient();
     if (!supabase) {
       setLoading(false);
-      setMessage({ type: 'error', text: 'Authentication service is not configured.' });
+      setMessage({ type: 'error', text: 'Authentication is currently unavailable.' });
       return;
     }
 
@@ -46,8 +46,8 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
           setMode('signin');
         }
       }
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Authentication failed' });
+    } catch {
+      setMessage({ type: 'error', text: 'Authentication failed. Please check your credentials and try again.' });
     } finally {
       setLoading(false);
     }
