@@ -170,7 +170,12 @@ CREATE POLICY "Admins can view vision questionnaires" ON public.vision_questionn
     FOR SELECT USING (public.is_admin());
 
 DROP POLICY IF EXISTS "Admins can manage vision questionnaires" ON public.vision_questionnaires;
-CREATE POLICY "Admins can manage vision questionnaires" ON public.vision_questionnaires
+DROP POLICY IF EXISTS "Admins can update vision questionnaires" ON public.vision_questionnaires;
+CREATE POLICY "Admins can update vision questionnaires" ON public.vision_questionnaires
+    FOR UPDATE USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+DROP POLICY IF EXISTS "Admins can delete vision questionnaires" ON public.vision_questionnaires;
+CREATE POLICY "Admins can delete vision questionnaires" ON public.vision_questionnaires
     FOR DELETE USING (public.is_admin());
 
 -- --------------------------------------------------------
@@ -189,9 +194,41 @@ DROP POLICY IF EXISTS "Admins can upload to oda-assets" ON storage.objects;
 CREATE POLICY "Admins can upload to oda-assets" ON storage.objects
     FOR INSERT WITH CHECK (bucket_id = 'oda-assets' AND public.is_admin());
 
+DROP POLICY IF EXISTS "Admins can update oda-assets" ON storage.objects;
+CREATE POLICY "Admins can update oda-assets" ON storage.objects
+    FOR UPDATE USING (bucket_id = 'oda-assets' AND public.is_admin())
+    WITH CHECK (bucket_id = 'oda-assets' AND public.is_admin());
+
 DROP POLICY IF EXISTS "Admins can delete from oda-assets" ON storage.objects;
 CREATE POLICY "Admins can delete from oda-assets" ON storage.objects
     FOR DELETE USING (bucket_id = 'oda-assets' AND public.is_admin());
+
+-- --------------------------------------------------------
+-- 6B. REALTIME PUBLICATION FOR LIVE UPDATES
+-- --------------------------------------------------------
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'projects'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.projects;
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'reviews'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.reviews;
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'vision_questionnaires'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.vision_questionnaires;
+        END IF;
+    END IF;
+END $$;
 
 -- --------------------------------------------------------
 -- 7. SEED DATA FOR OLUFEMI DIGITAL AGENCY (ODA)

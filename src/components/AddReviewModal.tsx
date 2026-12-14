@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Star } from 'lucide-react';
 import { Review } from '../lib/supabase/types';
+import { isSafeMediaUrl } from '../lib/media-validation';
 
 interface AddReviewModalProps {
   isOpen: boolean;
@@ -21,6 +22,7 @@ export function AddReviewModal({ isOpen, onClose, onReviewAdded }: AddReviewModa
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!authorName || !content) return;
+    if (avatarUrl && !isSafeMediaUrl(avatarUrl)) return;
 
     onReviewAdded({
       author_name: authorName,

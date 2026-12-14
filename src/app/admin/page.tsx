@@ -18,6 +18,7 @@ import {
 } from '../../lib/data-store';
 import { createClient } from '../../lib/supabase/client';
 import { isSafeMediaUrl } from '../../lib/media-validation';
+import { subscribeToCmsUpdates } from '../../lib/realtime-sync';
 import { ConfirmModal } from '../../components/ConfirmModal';
 
 export default function AdminPage() {
@@ -96,6 +97,7 @@ export default function AdminPage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [authChecking, setAuthChecking] = useState(true);
+  const [isMutating, setIsMutating] = useState(false);
 
   // Initial Check Auth (never loads private CMS data until authenticated)
   useEffect(() => {
@@ -152,9 +154,27 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      loadData();
-    }
+    if (!isAuthenticated) return;
+    loadData();
+
+    const unsubscribe = subscribeToCmsUpdates({
+      onProjectsChange: async () => {
+        const list = await fetchProjects();
+        setProjects(list);
+      },
+      onReviewsChange: async () => {
+        const list = await fetchReviews();
+        setReviews(list);
+      },
+      onQuestionnairesChange: async () => {
+        const list = await fetchVisionQuestionnaires();
+        setQuestionnaires(list);
+      },
+    });
+
+    return () => {
+      unsubscribe();
+    };
   }, [isAuthenticated]);
 
   async function loadData() {
@@ -296,12 +316,13 @@ export default function AdminPage() {
     setEditingReview(null);
   };
 
-  // Add Project Execution with Strict Image Validation Rule
+  // Add Project Execution with Strict Validation & Error Handling
   const submitProject = async () => {
-    if (!projTitle || !projDesc) return;
+    if (!projTitle || !projDesc || isMutating) return;
 
     const finalImg = projImageUrl || projGalleryImages[0] || '';
     if (!finalImg) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       setWarningModal({
         isOpen: true,
         title: 'Image Required to Publish Project',
@@ -310,46 +331,50 @@ export default function AdminPage() {
       return;
     }
 
-    if (projVideoUrl && !isSafeMediaUrl(projVideoUrl)) {
+    if (!isSafeMediaUrl(finalImg) || (projVideoUrl && !isSafeMediaUrl(projVideoUrl))) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       setWarningModal({
         isOpen: true,
-        title: 'Invalid Video URL',
-        message: 'Video URL must use https://, http://, or a valid local path.',
+        title: 'Invalid Media URL',
+        message: 'Image and video URLs must use https://, http://, or a valid uploaded asset.',
       });
       return;
     }
 
     const slug = projTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
-    if (projVideoUrl && !isSafeMediaUrl(projVideoUrl)) {
+    const tags = projTags.split(',').map((t) => t.trim()).filter(Boolean);
+    const finalGallery = Array.from(new Set(projGalleryImages.length > 0 ? projGalleryImages : [finalImg]));
+
+    setIsMutating(true);
+    try {
+      const created = await saveProjectToDatabase({
+        title: projTitle,
+        slug: slug || `project-${Date.now()}`,
+        category: projCategory,
+        description: projDesc,
+        client_name: projClient,
+        year: projYear,
+        image_url: finalImg,
+        gallery_images: finalGallery,
+        video_url: projVideoUrl || undefined,
+        tags,
+        featured: true,
+      });
+
+      setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+      setShowAddProjectModal(false);
+      resetProjectForm();
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+    } catch (err: any) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       setWarningModal({
         isOpen: true,
-        title: 'Invalid Video URL',
-        message: 'Video URL must use https://, http://, or a valid local path.',
+        title: 'Failed to Publish Project',
+        message: err?.message || 'Unable to save the project. Please check your permissions and try again.',
       });
-      return;
+    } finally {
+      setIsMutating(false);
     }
-
-    const tags = projTags.split(',').map((t) => t.trim()).filter(Boolean);
-    const finalGallery = projGalleryImages.length > 0 ? projGalleryImages : [finalImg];
-
-    const created = await saveProjectToDatabase({
-      title: projTitle,
-      slug: slug || `project-${Date.now()}`,
-      category: projCategory,
-      description: projDesc,
-      client_name: projClient,
-      year: projYear,
-      image_url: finalImg,
-      gallery_images: finalGallery,
-      video_url: projVideoUrl || undefined,
-      tags,
-      featured: true,
-    });
-
-    setProjects([created, ...projects]);
-    setShowAddProjectModal(false);
-    resetProjectForm();
-    setConfirmModal((prev) => ({ ...prev, isOpen: false }));
   };
 
   const handleCreateProject = (e: React.FormEvent) => {
@@ -392,10 +417,11 @@ export default function AdminPage() {
   };
 
   const submitEditProject = async () => {
-    if (!editingProject || !projTitle || !projDesc) return;
+    if (!editingProject || !projTitle || !projDesc || isMutating) return;
 
     const finalImg = projImageUrl || projGalleryImages[0] || '';
     if (!finalImg) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       setWarningModal({
         isOpen: true,
         title: 'Image Required to Save Project',
@@ -404,36 +430,49 @@ export default function AdminPage() {
       return;
     }
 
-    if (projVideoUrl && !isSafeMediaUrl(projVideoUrl)) {
+    if (!isSafeMediaUrl(finalImg) || (projVideoUrl && !isSafeMediaUrl(projVideoUrl))) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       setWarningModal({
         isOpen: true,
-        title: 'Invalid Video URL',
-        message: 'Video URL must use https://, http://, or a valid local path.',
+        title: 'Invalid Media URL',
+        message: 'Image and video URLs must use https://, http://, or a valid uploaded asset.',
       });
       return;
     }
 
     const tags = projTags.split(',').map((t) => t.trim()).filter(Boolean);
-    const finalGallery = projGalleryImages.length > 0 ? projGalleryImages : [finalImg];
+    const finalGallery = Array.from(new Set(projGalleryImages.length > 0 ? projGalleryImages : [finalImg]));
 
-    const updated = await updateProjectInDatabase(editingProject.id, {
-      title: projTitle,
-      category: projCategory,
-      description: projDesc,
-      client_name: projClient,
-      year: projYear,
-      image_url: finalImg,
-      gallery_images: finalGallery,
-      video_url: projVideoUrl || undefined,
-      tags,
-    });
+    setIsMutating(true);
+    try {
+      const updated = await updateProjectInDatabase(editingProject.id, {
+        title: projTitle,
+        category: projCategory,
+        description: projDesc,
+        client_name: projClient,
+        year: projYear,
+        image_url: finalImg,
+        gallery_images: finalGallery,
+        video_url: projVideoUrl || undefined,
+        tags,
+      });
 
-    if (updated) {
-      setProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
+      if (updated) {
+        setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      }
+      setShowEditProjectModal(false);
+      resetProjectForm();
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+    } catch (err: any) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      setWarningModal({
+        isOpen: true,
+        title: 'Failed to Update Project',
+        message: err?.message || 'Unable to update the project. Please check your permissions and try again.',
+      });
+    } finally {
+      setIsMutating(false);
     }
-    setShowEditProjectModal(false);
-    resetProjectForm();
-    setConfirmModal((prev) => ({ ...prev, isOpen: false }));
   };
 
   const handleSaveEditProject = (e: React.FormEvent) => {
@@ -470,16 +509,30 @@ export default function AdminPage() {
       variant: 'danger',
       confirmText: 'Delete Project',
       onConfirm: async () => {
-        await deleteProjectFromDatabase(id);
-        setProjects(projects.filter((p) => p.id !== id));
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        if (isMutating) return;
+        setIsMutating(true);
+        try {
+          await deleteProjectFromDatabase(id);
+          setProjects((prev) => prev.filter((p) => p.id !== id));
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        } catch (err: any) {
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          setWarningModal({
+            isOpen: true,
+            title: 'Delete Failed',
+            message: err?.message || 'Unable to delete project from database.',
+          });
+        } finally {
+          setIsMutating(false);
+        }
       },
     });
   };
 
   // Review Avatar Upload Handler
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     setUploadingAvatar(true);
@@ -494,14 +547,16 @@ export default function AdminPage() {
       });
     } finally {
       setUploadingAvatar(false);
+      input.value = '';
     }
   };
 
   // Add Review
   const submitReview = async () => {
-    if (!revAuthor || !revContent) return;
+    if (!revAuthor || !revContent || isMutating) return;
 
     if (revAvatar && !isSafeMediaUrl(revAvatar)) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       setWarningModal({
         isOpen: true,
         title: 'Invalid Avatar URL',
@@ -510,19 +565,31 @@ export default function AdminPage() {
       return;
     }
 
-    const created = await saveReviewToDatabase({
-      author_name: revAuthor,
-      author_role: revRole || 'Client',
-      author_avatar: revAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop',
-      content: revContent,
-      rating: revRating,
-      approved: true,
-    });
+    setIsMutating(true);
+    try {
+      const created = await saveReviewToDatabase({
+        author_name: revAuthor,
+        author_role: revRole || 'Client',
+        author_avatar: revAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop',
+        content: revContent,
+        rating: revRating,
+        approved: true,
+      });
 
-    setReviews([created, ...reviews]);
-    setShowAddReviewModal(false);
-    resetReviewForm();
-    setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      setReviews((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setShowAddReviewModal(false);
+      resetReviewForm();
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+    } catch (err: any) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      setWarningModal({
+        isOpen: true,
+        title: 'Failed to Publish Testimonial',
+        message: err?.message || 'Unable to save testimonial.',
+      });
+    } finally {
+      setIsMutating(false);
+    }
   };
 
   const handleCreateReview = (e: React.FormEvent) => {
@@ -550,9 +617,10 @@ export default function AdminPage() {
   };
 
   const submitEditReview = async () => {
-    if (!editingReview || !revAuthor || !revContent) return;
+    if (!editingReview || !revAuthor || !revContent || isMutating) return;
 
     if (revAvatar && !isSafeMediaUrl(revAvatar)) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       setWarningModal({
         isOpen: true,
         title: 'Invalid Avatar URL',
@@ -561,20 +629,32 @@ export default function AdminPage() {
       return;
     }
 
-    const updated = await updateReviewInDatabase(editingReview.id, {
-      author_name: revAuthor,
-      author_role: revRole || 'Client',
-      author_avatar: revAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop',
-      content: revContent,
-      rating: revRating,
-    });
+    setIsMutating(true);
+    try {
+      const updated = await updateReviewInDatabase(editingReview.id, {
+        author_name: revAuthor,
+        author_role: revRole || 'Client',
+        author_avatar: revAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=400&auto=format&fit=crop',
+        content: revContent,
+        rating: revRating,
+      });
 
-    if (updated) {
-      setReviews(reviews.map((r) => (r.id === updated.id ? updated : r)));
+      if (updated) {
+        setReviews((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      }
+      setShowEditReviewModal(false);
+      resetReviewForm();
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+    } catch (err: any) {
+      setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      setWarningModal({
+        isOpen: true,
+        title: 'Failed to Update Testimonial',
+        message: err?.message || 'Unable to update testimonial.',
+      });
+    } finally {
+      setIsMutating(false);
     }
-    setShowEditReviewModal(false);
-    resetReviewForm();
-    setConfirmModal((prev) => ({ ...prev, isOpen: false }));
   };
 
   const handleSaveEditReview = (e: React.FormEvent) => {
@@ -600,9 +680,22 @@ export default function AdminPage() {
       variant: 'danger',
       confirmText: 'Delete Review',
       onConfirm: async () => {
-        await deleteReviewFromDatabase(id);
-        setReviews(reviews.filter((r) => r.id !== id));
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        if (isMutating) return;
+        setIsMutating(true);
+        try {
+          await deleteReviewFromDatabase(id);
+          setReviews((prev) => prev.filter((r) => r.id !== id));
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        } catch (err: any) {
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          setWarningModal({
+            isOpen: true,
+            title: 'Delete Failed',
+            message: err?.message || 'Unable to delete testimonial.',
+          });
+        } finally {
+          setIsMutating(false);
+        }
       },
     });
   };
@@ -617,25 +710,37 @@ export default function AdminPage() {
       variant: 'danger',
       confirmText: 'Delete Brief',
       onConfirm: async () => {
-        await deleteQuestionnaireFromDatabase(id);
-        setQuestionnaires(questionnaires.filter((item) => item.id !== id));
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        if (isMutating) return;
+        setIsMutating(true);
+        try {
+          await deleteQuestionnaireFromDatabase(id);
+          setQuestionnaires((prev) => prev.filter((item) => item.id !== id));
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        } catch (err: any) {
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          setWarningModal({
+            isOpen: true,
+            title: 'Delete Failed',
+            message: err?.message || 'Unable to delete vision brief.',
+          });
+        } finally {
+          setIsMutating(false);
+        }
       },
     });
   };
 
   // Media File Upload Handler (Cover Image)
   const handleProjectImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     setUploadingProj(true);
     try {
       const url = await uploadMediaFile(file);
       setProjImageUrl(url);
-      if (!projGalleryImages.includes(url)) {
-        setProjGalleryImages((prev) => [...prev, url].slice(0, 5));
-      }
+      setProjGalleryImages((prev) => (prev.includes(url) ? prev : [url, ...prev].slice(0, 5)));
     } catch (err: any) {
       setWarningModal({
         isOpen: true,
@@ -644,17 +749,22 @@ export default function AdminPage() {
       });
     } finally {
       setUploadingProj(false);
+      input.value = '';
     }
   };
 
   // Multi-Image Gallery File Upload Handler
   const handleGalleryImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+    const input = e.target;
+    const files = Array.from(input.files || []);
     if (files.length === 0) return;
 
     const maxAllowed = projCategory === 'Videography' && projVideoUrl ? 3 : 5;
     const remainingSlots = maxAllowed - projGalleryImages.length;
-    if (remainingSlots <= 0) return;
+    if (remainingSlots <= 0) {
+      input.value = '';
+      return;
+    }
 
     const filesToUpload = files.slice(0, remainingSlots);
     setUploadingGallery(true);
@@ -662,7 +772,7 @@ export default function AdminPage() {
     try {
       const uploadPromises = filesToUpload.map((f) => uploadMediaFile(f));
       const urls = await Promise.all(uploadPromises);
-      setProjGalleryImages((prev) => [...prev, ...urls].slice(0, maxAllowed));
+      setProjGalleryImages((prev) => Array.from(new Set([...prev, ...urls])).slice(0, maxAllowed));
       if (!projImageUrl && urls.length > 0) {
         setProjImageUrl(urls[0]);
       }
@@ -674,16 +784,25 @@ export default function AdminPage() {
       });
     } finally {
       setUploadingGallery(false);
+      input.value = '';
     }
   };
 
   const removeGalleryImage = (indexToRemove: number) => {
-    setProjGalleryImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    setProjGalleryImages((prev) => {
+      const removed = prev[indexToRemove];
+      const next = prev.filter((_, idx) => idx !== indexToRemove);
+      if (removed && projImageUrl === removed) {
+        setProjImageUrl(next[0] || '');
+      }
+      return next;
+    });
   };
 
   // Optional Video Upload Handler
   const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     setUploadingVideo(true);
@@ -698,6 +817,7 @@ export default function AdminPage() {
       });
     } finally {
       setUploadingVideo(false);
+      input.value = '';
     }
   };
 
@@ -1297,7 +1417,7 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setProjVideoUrl('')}
-                            className="text-xs text-red-600 hover:underline cursor-pointer"
+                            className="relative z-10 text-xs text-red-600 hover:underline cursor-pointer"
                           >
                             Remove Video
                           </button>
@@ -1340,9 +1460,10 @@ export default function AdminPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 cursor-pointer shadow-lg shadow-black/10"
+                  disabled={uploadingProj || uploadingGallery || uploadingVideo || isMutating}
+                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 disabled:opacity-50 cursor-pointer shadow-lg shadow-black/10"
                 >
-                  Publish Project
+                  {uploadingProj || uploadingGallery || uploadingVideo ? 'Uploading...' : 'Publish Project'}
                 </button>
               </div>
             </form>
@@ -1542,7 +1663,7 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setProjVideoUrl('')}
-                            className="text-xs text-red-600 hover:underline cursor-pointer"
+                            className="relative z-10 text-xs text-red-600 hover:underline cursor-pointer"
                           >
                             Remove Video
                           </button>
@@ -1588,9 +1709,10 @@ export default function AdminPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 cursor-pointer shadow-lg shadow-black/10"
+                  disabled={uploadingProj || uploadingGallery || uploadingVideo || isMutating}
+                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 disabled:opacity-50 cursor-pointer shadow-lg shadow-black/10"
                 >
-                  Save Project Changes
+                  {uploadingProj || uploadingGallery || uploadingVideo ? 'Uploading...' : 'Save Project Changes'}
                 </button>
               </div>
             </form>
@@ -1693,9 +1815,10 @@ export default function AdminPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 cursor-pointer shadow-lg shadow-black/10"
+                  disabled={uploadingAvatar || isMutating}
+                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 disabled:opacity-50 cursor-pointer shadow-lg shadow-black/10"
                 >
-                  Publish Testimonial
+                  {uploadingAvatar ? 'Uploading...' : 'Publish Testimonial'}
                 </button>
               </div>
             </form>
@@ -1801,9 +1924,10 @@ export default function AdminPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 cursor-pointer shadow-lg shadow-black/10"
+                  disabled={uploadingAvatar || isMutating}
+                  className="px-8 py-2.5 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 disabled:opacity-50 cursor-pointer shadow-lg shadow-black/10"
                 >
-                  Save Changes
+                  {uploadingAvatar ? 'Uploading...' : 'Save Changes'}
                 </button>
               </div>
             </form>
@@ -1837,7 +1961,7 @@ export default function AdminPage() {
                 onClick={() => setWarningModal((prev) => ({ ...prev, isOpen: false }))}
                 className="w-full py-3 rounded-full bg-black text-white font-semibold text-xs uppercase tracking-wider hover:bg-zinc-800 transition-colors shadow-lg cursor-pointer"
               >
-                Understood, Upload Image
+                Close
               </button>
             </div>
           </motion.div>
@@ -1851,8 +1975,9 @@ export default function AdminPage() {
         message={confirmModal.message}
         variant={confirmModal.variant}
         confirmText={confirmModal.confirmText}
+        isLoading={isMutating}
         onConfirm={confirmModal.onConfirm}
-        onCancel={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+        onCancel={() => !isMutating && setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
       />
 
     </div>

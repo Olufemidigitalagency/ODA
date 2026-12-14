@@ -1,6 +1,12 @@
 import { createClient } from './supabase/client';
 import { Project, Review } from './supabase/types';
-import { validateMediaFile } from './media-validation';
+import {
+  extractOdaStoragePath,
+  isSafeMediaUrl,
+  validateFileMagicBytes,
+  validateMediaFile,
+} from './media-validation';
+import { notifyCmsUpdate } from './realtime-sync';
 
 export interface VisionQuestionnaire {
   id: string;
@@ -17,13 +23,9 @@ export interface VisionQuestionnaire {
   created_at?: string;
 }
 
-const ODA_PROJECTS_KEY = 'oda_projects_data_v4';
-const ODA_REVIEWS_KEY = 'oda_reviews_data_v4';
-const ODA_QUESTIONNAIRES_KEY = 'oda_questionnaires_data_v4';
-
-const ODA_DELETED_PROJECTS_KEY = 'oda_deleted_projects_v4';
-const ODA_DELETED_REVIEWS_KEY = 'oda_deleted_reviews_v4';
-const ODA_DELETED_QUESTIONNAIRES_KEY = 'oda_deleted_questionnaires_v4';
+const ODA_PROJECTS_KEY = 'oda_projects_data_v5';
+const ODA_REVIEWS_KEY = 'oda_reviews_data_v5';
+const ODA_QUESTIONNAIRES_KEY = 'oda_questionnaires_data_v5';
 
 function getLocalData<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -40,7 +42,9 @@ function getLocalData<T>(key: string, fallback: T): T {
   }
   try {
     localStorage.setItem(key, JSON.stringify(fallback));
-  } catch (e) {}
+  } catch {
+    // Ignore storage quota errors
+  }
   return fallback;
 }
 
@@ -53,29 +57,6 @@ function setLocalData<T>(key: string, data: T): void {
   }
 }
 
-function getDeletedIds(key: string): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const stored = localStorage.getItem(key);
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed)) return parsed as string[];
-    }
-  } catch (e) {}
-  return [];
-}
-
-function addDeletedId(key: string, id: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const current = getDeletedIds(key);
-    if (!current.includes(id)) {
-      current.push(id);
-      localStorage.setItem(key, JSON.stringify(current));
-    }
-  } catch (e) {}
-}
-
 function generateUUID(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -85,6 +66,95 @@ function generateUUID(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+}
+
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const result: T[] = [];
+  for (const item of items) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+function dedupeProjects(items: Project[]): Project[] {
+  const seenIds = new Set<string>();
+  const seenSlugs = new Set<string>();
+  const result: Project[] = [];
+  for (const proj of items) {
+    const normalizedSlug = proj.slug?.trim().toLowerCase();
+    if (seenIds.has(proj.id)) continue;
+    if (normalizedSlug && seenSlugs.has(normalizedSlug)) continue;
+    seenIds.add(proj.id);
+    if (normalizedSlug) seenSlugs.add(normalizedSlug);
+    result.push(proj);
+  }
+  return result;
+}
+
+function sanitizeProjectUrls(project: Partial<Project>): void {
+  if (project.image_url !== undefined && !isSafeMediaUrl(project.image_url)) {
+    throw new Error('Cover image URL is invalid or uses an unsafe protocol.');
+  }
+  if (project.video_url) {
+    if (!isSafeMediaUrl(project.video_url)) {
+      throw new Error('Video URL is invalid or uses an unsafe protocol.');
+    }
+  }
+  if (project.gallery_images) {
+    for (const url of project.gallery_images) {
+      if (!isSafeMediaUrl(url)) {
+        throw new Error('One or more gallery image URLs are invalid.');
+      }
+    }
+  }
+}
+
+function formatSupabaseWriteError(action: string, error: { message?: string; code?: string }): Error {
+  const msg = error?.message || 'Unknown database error.';
+  if (
+    msg.toLowerCase().includes('row-level security') ||
+    msg.toLowerCase().includes('permission denied') ||
+    error?.code === '42501'
+  ) {
+    return new Error(
+      `Cannot ${action}: database permission denied. Make sure Email Auth is enabled in Supabase and you are signed in with your Supabase Admin account.`
+    );
+  }
+  return new Error(`Failed to ${action}: ${msg}`);
+}
+
+async function cleanupUnreferencedStoragePaths(
+  supabase: NonNullable<ReturnType<typeof createClient>>,
+  candidateUrls: Array<string | null | undefined>,
+  stillReferencedUrls: Array<string | null | undefined>
+): Promise<void> {
+  const activePaths = new Set(
+    stillReferencedUrls
+      .filter((u): u is string => Boolean(u))
+      .map((u) => extractOdaStoragePath(u))
+      .filter((p): p is string => Boolean(p))
+  );
+
+  const pathsToDelete = Array.from(
+    new Set(
+      candidateUrls
+        .filter((u): u is string => Boolean(u))
+        .map((u) => extractOdaStoragePath(u))
+        .filter((p): p is string => p !== null && !activePaths.has(p))
+    )
+  );
+
+  if (pathsToDelete.length === 0) return;
+
+  try {
+    await supabase.storage.from('oda-assets').remove(pathsToDelete);
+  } catch (e) {
+    console.warn('Storage cleanup warning:', e);
+  }
 }
 
 export const INITIAL_PROJECTS: Project[] = [
@@ -220,238 +290,413 @@ export const INITIAL_REVIEWS: Review[] = [
 ];
 
 // ----------------------------------------------------
-// PROJECTS DATA API (SUPABASE + LOCALSTORAGE BACKUP)
+// PROJECTS DATA API (SUPABASE AUTHORITATIVE + LOCAL FALLBACK WHEN UNCONFIGURED)
 // ----------------------------------------------------
 export async function fetchProjects(): Promise<Project[]> {
-  const deletedIds = getDeletedIds(ODA_DELETED_PROJECTS_KEY);
   const supabase = createClient();
-  let items: Project[] = [];
 
   if (supabase) {
-    try {
-      const { data, error } = await supabase.from('projects').select('*').order('created_at', { ascending: false });
-      if (!error && data && data.length > 0) {
-        items = data as Project[];
-      }
-    } catch (err) {
-      console.warn('Supabase fetch projects warning', err);
+    const { data, error } = await supabase
+      .from('projects')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('Supabase fetch projects warning:', error.message);
+      return [];
     }
+
+    return dedupeProjects((data || []) as Project[]);
   }
 
-  if (items.length === 0) {
-    items = getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS);
-  } else {
-    const local = getLocalData<Project[]>(ODA_PROJECTS_KEY, []);
-    const merged = [...items];
-    local.forEach((lp) => {
-      if (!merged.some((p) => p.id === lp.id)) {
-        merged.push(lp);
-      }
-    });
-    items = merged;
-    setLocalData(ODA_PROJECTS_KEY, items);
-  }
-
-  return items.filter((p) => !deletedIds.includes(p.id));
+  return dedupeProjects(getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS));
 }
 
 export async function saveProjectToDatabase(newProject: Omit<Project, 'id'>): Promise<Project> {
+  const cleanedGallery = Array.from(
+    new Set((newProject.gallery_images && newProject.gallery_images.length > 0
+      ? newProject.gallery_images
+      : [newProject.image_url]
+    ).filter(Boolean))
+  );
+  const projectPayload: Omit<Project, 'id'> = {
+    ...newProject,
+    title: newProject.title.trim(),
+    client_name: newProject.client_name?.trim() || undefined,
+    year: newProject.year?.trim() || '2025',
+    description: newProject.description.trim(),
+    gallery_images: cleanedGallery,
+    video_url: newProject.video_url?.trim() || undefined,
+  };
+
+  sanitizeProjectUrls(projectPayload);
+
   const supabase = createClient();
   const projectId = generateUUID();
-  const projectToSave = { ...newProject, id: projectId };
 
   if (supabase) {
-    try {
-      const { data, error } = await supabase.from('projects').insert([projectToSave]).select().single();
-      if (!error && data) {
-        const current = getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS);
-        const updated = [data as Project, ...current];
-        setLocalData(ODA_PROJECTS_KEY, updated);
-        return data as Project;
+    const baseSlug = (projectPayload.slug || 'project').trim().toLowerCase();
+    const { data: existingWithSlug } = await supabase
+      .from('projects')
+      .select('id')
+      .eq('slug', baseSlug)
+      .maybeSingle();
+
+    const uniqueSlug = existingWithSlug
+      ? `${baseSlug}-${Date.now().toString(36)}`
+      : baseSlug;
+
+    const insertRow = {
+      ...projectPayload,
+      id: projectId,
+      slug: uniqueSlug,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data, error } = await supabase
+      .from('projects')
+      .insert([insertRow])
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === '23505') {
+        const retryRow = {
+          ...insertRow,
+          slug: `${baseSlug}-${generateUUID().slice(0, 6)}`,
+        };
+        const retry = await supabase
+          .from('projects')
+          .insert([retryRow])
+          .select()
+          .single();
+        if (retry.error || !retry.data) {
+          throw formatSupabaseWriteError('save project', retry.error || error);
+        }
+        notifyCmsUpdate('projects');
+        return retry.data as Project;
       }
-    } catch (e) {
-      console.warn('Failed to insert project into Supabase', e);
+      throw formatSupabaseWriteError('save project', error);
     }
+
+    notifyCmsUpdate('projects');
+    return data as Project;
   }
 
   const current = getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS);
+  const baseSlug = (projectPayload.slug || 'project').trim().toLowerCase();
+  const uniqueSlug = current.some((p) => p.slug === baseSlug)
+    ? `${baseSlug}-${Date.now().toString(36)}`
+    : baseSlug;
+
   const created: Project = {
-    ...newProject,
+    ...projectPayload,
     id: projectId,
-    created_at: new Date().toISOString()
+    slug: uniqueSlug,
+    created_at: new Date().toISOString(),
   };
-  const updated = [created, ...current];
-  setLocalData(ODA_PROJECTS_KEY, updated);
+  setLocalData(ODA_PROJECTS_KEY, [created, ...current]);
+  notifyCmsUpdate('projects');
   return created;
 }
 
-export async function deleteProjectFromDatabase(id: string): Promise<boolean> {
-  addDeletedId(ODA_DELETED_PROJECTS_KEY, id);
+export async function updateProjectInDatabase(
+  id: string,
+  updatedFields: Partial<Project>
+): Promise<Project | null> {
+  const sanitizedFields: Partial<Project> = {
+    ...updatedFields,
+    ...(updatedFields.title !== undefined ? { title: updatedFields.title.trim() } : {}),
+    ...(updatedFields.description !== undefined ? { description: updatedFields.description.trim() } : {}),
+    ...(updatedFields.client_name !== undefined
+      ? { client_name: updatedFields.client_name.trim() }
+      : {}),
+    ...(updatedFields.year !== undefined ? { year: updatedFields.year.trim() } : {}),
+    ...(updatedFields.gallery_images !== undefined
+      ? { gallery_images: Array.from(new Set(updatedFields.gallery_images.filter(Boolean))) }
+      : {}),
+    ...(updatedFields.video_url !== undefined
+      ? { video_url: updatedFields.video_url ? updatedFields.video_url.trim() : undefined }
+      : {}),
+  };
+
+  sanitizeProjectUrls(sanitizedFields);
 
   const supabase = createClient();
   if (supabase) {
-    try {
-      await supabase.from('projects').delete().eq('id', id);
-    } catch (e) {
-      console.warn('Failed to delete project from Supabase', e);
+    const { data: previous } = await supabase
+      .from('projects')
+      .select('image_url, gallery_images, video_url')
+      .eq('id', id)
+      .maybeSingle();
+
+    const { data, error } = await supabase
+      .from('projects')
+      .update({
+        ...sanitizedFields,
+        video_url: sanitizedFields.video_url ?? null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (error || !data) {
+      throw formatSupabaseWriteError('update project', error || { message: 'Project not found.' });
     }
-  }
 
-  const current = getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS);
-  const filtered = current.filter((p) => p.id !== id);
-  setLocalData(ODA_PROJECTS_KEY, filtered);
-  return true;
-}
-
-export async function updateProjectInDatabase(id: string, updatedFields: Partial<Project>): Promise<Project | null> {
-  const supabase = createClient();
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
+    if (previous) {
+      const { data: allProjects } = await supabase
         .from('projects')
-        .update(updatedFields)
-        .eq('id', id)
-        .select()
-        .single();
-      if (!error && data) {
-        const current = getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS);
-        const updated = current.map((p) => (p.id === id ? (data as Project) : p));
-        setLocalData(ODA_PROJECTS_KEY, updated);
-        return data as Project;
-      }
-    } catch (e) {
-      console.warn('Failed to update project in Supabase', e);
+        .select('image_url, gallery_images, video_url');
+
+      const stillUsed = (allProjects || []).flatMap((p) => [
+        p.image_url,
+        ...(p.gallery_images || []),
+        p.video_url,
+      ]);
+      const oldUrls = [
+        previous.image_url,
+        ...(previous.gallery_images || []),
+        previous.video_url,
+      ];
+      await cleanupUnreferencedStoragePaths(supabase, oldUrls, stillUsed);
     }
+
+    notifyCmsUpdate('projects');
+    return data as Project;
   }
 
   const current = getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS);
   let updatedProj: Project | null = null;
   const updated = current.map((p) => {
     if (p.id === id) {
-      updatedProj = { ...p, ...updatedFields };
+      updatedProj = { ...p, ...sanitizedFields };
       return updatedProj;
     }
     return p;
   });
   setLocalData(ODA_PROJECTS_KEY, updated);
+  notifyCmsUpdate('projects');
   return updatedProj;
 }
 
+export async function deleteProjectFromDatabase(id: string): Promise<boolean> {
+  const supabase = createClient();
+  if (supabase) {
+    const { data: target } = await supabase
+      .from('projects')
+      .select('image_url, gallery_images, video_url')
+      .eq('id', id)
+      .maybeSingle();
+
+    const { data: deletedRows, error } = await supabase
+      .from('projects')
+      .delete()
+      .eq('id', id)
+      .select('id');
+
+    if (error) {
+      throw formatSupabaseWriteError('delete project', error);
+    }
+
+    if (!deletedRows || deletedRows.length === 0) {
+      throw new Error(
+        'Project could not be deleted from the database (not found or permission denied).'
+      );
+    }
+
+    if (target) {
+      const { data: remaining } = await supabase
+        .from('projects')
+        .select('image_url, gallery_images, video_url');
+
+      const stillUsed = (remaining || []).flatMap((p) => [
+        p.image_url,
+        ...(p.gallery_images || []),
+        p.video_url,
+      ]);
+      const removedUrls = [
+        target.image_url,
+        ...(target.gallery_images || []),
+        target.video_url,
+      ];
+      await cleanupUnreferencedStoragePaths(supabase, removedUrls, stillUsed);
+    }
+
+    notifyCmsUpdate('projects');
+    return true;
+  }
+
+  const current = getLocalData<Project[]>(ODA_PROJECTS_KEY, INITIAL_PROJECTS);
+  const filtered = current.filter((p) => p.id !== id);
+  setLocalData(ODA_PROJECTS_KEY, filtered);
+  notifyCmsUpdate('projects');
+  return true;
+}
+
 // ----------------------------------------------------
-// REVIEWS DATA API (SUPABASE + LOCALSTORAGE BACKUP)
+// REVIEWS DATA API (SUPABASE AUTHORITATIVE + LOCAL FALLBACK WHEN UNCONFIGURED)
 // ----------------------------------------------------
 export async function fetchReviews(): Promise<Review[]> {
-  const deletedIds = getDeletedIds(ODA_DELETED_REVIEWS_KEY);
   const supabase = createClient();
-  let items: Review[] = [];
 
   if (supabase) {
-    try {
-      const { data, error } = await supabase.from('reviews').select('*').order('created_at', { ascending: false });
-      if (!error && data && data.length > 0) {
-        items = data as Review[];
-      }
-    } catch (err) {
-      console.warn('Supabase fetch reviews warning', err);
+    const { data, error } = await supabase
+      .from('reviews')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('Supabase fetch reviews warning:', error.message);
+      return [];
     }
+
+    return dedupeById((data || []) as Review[]);
   }
 
-  if (items.length === 0) {
-    items = getLocalData<Review[]>(ODA_REVIEWS_KEY, INITIAL_REVIEWS);
-  } else {
-    const local = getLocalData<Review[]>(ODA_REVIEWS_KEY, []);
-    const merged = [...items];
-    local.forEach((lr) => {
-      if (!merged.some((r) => r.id === lr.id)) {
-        merged.push(lr);
-      }
-    });
-    items = merged;
-    setLocalData(ODA_REVIEWS_KEY, items);
-  }
-
-  return items.filter((r) => !deletedIds.includes(r.id));
+  return dedupeById(getLocalData<Review[]>(ODA_REVIEWS_KEY, INITIAL_REVIEWS));
 }
 
 export async function saveReviewToDatabase(newReview: Omit<Review, 'id'>): Promise<Review> {
+  if (newReview.author_avatar && !isSafeMediaUrl(newReview.author_avatar)) {
+    throw new Error('Avatar URL is invalid or uses an unsafe protocol.');
+  }
+
   const supabase = createClient();
   const reviewId = generateUUID();
   const reviewToSave = {
     ...newReview,
     id: reviewId,
+    author_name: newReview.author_name.trim(),
+    author_role: newReview.author_role.trim(),
+    content: newReview.content.trim(),
     approved: newReview.approved ?? true,
-    created_at: new Date().toISOString()
+    created_at: new Date().toISOString(),
   };
 
   if (supabase) {
-    try {
-      const { data, error } = await supabase.from('reviews').insert([reviewToSave]).select().single();
-      if (!error && data) {
-        const current = getLocalData<Review[]>(ODA_REVIEWS_KEY, INITIAL_REVIEWS);
-        const updated = [data as Review, ...current];
-        setLocalData(ODA_REVIEWS_KEY, updated);
-        return data as Review;
-      }
-    } catch (e) {
-      console.warn('Failed to insert review into Supabase', e);
+    const { data, error } = await supabase
+      .from('reviews')
+      .insert([reviewToSave])
+      .select()
+      .single();
+
+    if (error || !data) {
+      throw formatSupabaseWriteError('save testimonial', error || { message: 'Unknown error.' });
     }
+
+    notifyCmsUpdate('reviews');
+    return data as Review;
   }
 
   const current = getLocalData<Review[]>(ODA_REVIEWS_KEY, INITIAL_REVIEWS);
-  const updated = [reviewToSave, ...current];
-  setLocalData(ODA_REVIEWS_KEY, updated);
+  setLocalData(ODA_REVIEWS_KEY, [reviewToSave, ...current]);
+  notifyCmsUpdate('reviews');
   return reviewToSave;
 }
 
-export async function updateReviewInDatabase(id: string, updatedFields: Partial<Review>): Promise<Review | null> {
+export async function updateReviewInDatabase(
+  id: string,
+  updatedFields: Partial<Review>
+): Promise<Review | null> {
+  if (updatedFields.author_avatar && !isSafeMediaUrl(updatedFields.author_avatar)) {
+    throw new Error('Avatar URL is invalid or uses an unsafe protocol.');
+  }
+
+  const sanitizedFields: Partial<Review> = {
+    ...updatedFields,
+    ...(updatedFields.author_name !== undefined
+      ? { author_name: updatedFields.author_name.trim() }
+      : {}),
+    ...(updatedFields.author_role !== undefined
+      ? { author_role: updatedFields.author_role.trim() }
+      : {}),
+    ...(updatedFields.content !== undefined ? { content: updatedFields.content.trim() } : {}),
+  };
+
   const supabase = createClient();
   if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('reviews')
-        .update(updatedFields)
-        .eq('id', id)
-        .select()
-        .single();
-      if (!error && data) {
-        const current = getLocalData<Review[]>(ODA_REVIEWS_KEY, INITIAL_REVIEWS);
-        const updated = current.map((r) => (r.id === id ? (data as Review) : r));
-        setLocalData(ODA_REVIEWS_KEY, updated);
-        return data as Review;
-      }
-    } catch (e) {
-      console.warn('Failed to update review in Supabase', e);
+    const { data: previous } = await supabase
+      .from('reviews')
+      .select('author_avatar')
+      .eq('id', id)
+      .maybeSingle();
+
+    const { data, error } = await supabase
+      .from('reviews')
+      .update(sanitizedFields)
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (error || !data) {
+      throw formatSupabaseWriteError('update testimonial', error || { message: 'Testimonial not found.' });
     }
+
+    if (previous?.author_avatar && previous.author_avatar !== data.author_avatar) {
+      const { data: allReviews } = await supabase.from('reviews').select('author_avatar');
+      const stillUsed = (allReviews || []).map((r) => r.author_avatar);
+      await cleanupUnreferencedStoragePaths(supabase, [previous.author_avatar], stillUsed);
+    }
+
+    notifyCmsUpdate('reviews');
+    return data as Review;
   }
 
   const current = getLocalData<Review[]>(ODA_REVIEWS_KEY, INITIAL_REVIEWS);
   let updatedReview: Review | null = null;
   const updated = current.map((r) => {
     if (r.id === id) {
-      updatedReview = { ...r, ...updatedFields };
+      updatedReview = { ...r, ...sanitizedFields };
       return updatedReview;
     }
     return r;
   });
   setLocalData(ODA_REVIEWS_KEY, updated);
+  notifyCmsUpdate('reviews');
   return updatedReview;
 }
 
 export async function deleteReviewFromDatabase(id: string): Promise<boolean> {
-  addDeletedId(ODA_DELETED_REVIEWS_KEY, id);
-
   const supabase = createClient();
   if (supabase) {
-    try {
-      await supabase.from('reviews').delete().eq('id', id);
-    } catch (e) {
-      console.warn('Failed to delete review from Supabase', e);
+    const { data: target } = await supabase
+      .from('reviews')
+      .select('author_avatar')
+      .eq('id', id)
+      .maybeSingle();
+
+    const { data: deletedRows, error } = await supabase
+      .from('reviews')
+      .delete()
+      .eq('id', id)
+      .select('id');
+
+    if (error) {
+      throw formatSupabaseWriteError('delete testimonial', error);
     }
+
+    if (!deletedRows || deletedRows.length === 0) {
+      throw new Error(
+        'Testimonial could not be deleted from the database (not found or permission denied).'
+      );
+    }
+
+    if (target?.author_avatar) {
+      const { data: remaining } = await supabase.from('reviews').select('author_avatar');
+      const stillUsed = (remaining || []).map((r) => r.author_avatar);
+      await cleanupUnreferencedStoragePaths(supabase, [target.author_avatar], stillUsed);
+    }
+
+    notifyCmsUpdate('reviews');
+    return true;
   }
 
   const current = getLocalData<Review[]>(ODA_REVIEWS_KEY, INITIAL_REVIEWS);
   const filtered = current.filter((r) => r.id !== id);
   setLocalData(ODA_REVIEWS_KEY, filtered);
+  notifyCmsUpdate('reviews');
   return true;
 }
 
@@ -459,113 +704,140 @@ export async function deleteReviewFromDatabase(id: string): Promise<boolean> {
 // VISION QUESTIONNAIRE BRIEFS API
 // ----------------------------------------------------
 export async function fetchVisionQuestionnaires(): Promise<VisionQuestionnaire[]> {
-  const deletedIds = getDeletedIds(ODA_DELETED_QUESTIONNAIRES_KEY);
   const supabase = createClient();
-  let items: VisionQuestionnaire[] = [];
 
   if (supabase) {
-    try {
-      const { data, error } = await supabase.from('vision_questionnaires').select('*').order('created_at', { ascending: false });
-      if (!error && data && data.length > 0) {
-        items = data as VisionQuestionnaire[];
-      }
-    } catch (err) {
-      console.warn('Supabase fetch questionnaires warning', err);
+    const { data, error } = await supabase
+      .from('vision_questionnaires')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('Supabase fetch questionnaires warning:', error.message);
+      return [];
     }
+
+    return dedupeById((data || []) as VisionQuestionnaire[]);
   }
 
-  if (items.length === 0) {
-    items = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []);
-  } else {
-    const local = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []);
-    const merged = [...items];
-    local.forEach((lq) => {
-      if (!merged.some((q) => q.id === lq.id)) {
-        merged.push(lq);
-      }
-    });
-    items = merged;
-    setLocalData(ODA_QUESTIONNAIRES_KEY, items);
-  }
-
-  return items.filter((q) => !deletedIds.includes(q.id));
+  return dedupeById(getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []));
 }
 
-export async function saveVisionQuestionnaire(data: Omit<VisionQuestionnaire, 'id'>): Promise<boolean> {
+export async function saveVisionQuestionnaire(
+  data: Omit<VisionQuestionnaire, 'id'>
+): Promise<boolean> {
   const supabase = createClient();
   const qId = generateUUID();
   const qToSave: VisionQuestionnaire = {
     ...data,
     id: qId,
-    created_at: new Date().toISOString()
+    client_name: data.client_name.trim(),
+    email: data.email.trim(),
+    vision_description: data.vision_description.trim(),
+    created_at: new Date().toISOString(),
   };
 
   if (supabase) {
-    try {
-      const { error } = await supabase.from('vision_questionnaires').insert([qToSave]);
-      if (!error) {
-        const current = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []);
-        setLocalData(ODA_QUESTIONNAIRES_KEY, [qToSave, ...current]);
-        return true;
-      }
-    } catch (e) {
-      console.warn('Failed to insert vision questionnaire into Supabase', e);
+    const { error } = await supabase.from('vision_questionnaires').insert([qToSave]);
+    if (error) {
+      throw formatSupabaseWriteError('submit vision questionnaire', error);
     }
+    notifyCmsUpdate('questionnaires');
+    return true;
   }
 
   const current = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []);
   setLocalData(ODA_QUESTIONNAIRES_KEY, [qToSave, ...current]);
+  notifyCmsUpdate('questionnaires');
   return true;
 }
 
 export async function deleteQuestionnaireFromDatabase(id: string): Promise<boolean> {
-  addDeletedId(ODA_DELETED_QUESTIONNAIRES_KEY, id);
-
   const supabase = createClient();
   if (supabase) {
-    try {
-      await supabase.from('vision_questionnaires').delete().eq('id', id);
-    } catch (e) {
-      console.warn('Failed to delete questionnaire', e);
+    const { data: deletedRows, error } = await supabase
+      .from('vision_questionnaires')
+      .delete()
+      .eq('id', id)
+      .select('id');
+
+    if (error) {
+      throw formatSupabaseWriteError('delete vision brief', error);
     }
+
+    if (!deletedRows || deletedRows.length === 0) {
+      throw new Error(
+        'Vision brief could not be deleted from the database (not found or permission denied).'
+      );
+    }
+
+    notifyCmsUpdate('questionnaires');
+    return true;
   }
 
   const current = getLocalData<VisionQuestionnaire[]>(ODA_QUESTIONNAIRES_KEY, []);
   const filtered = current.filter((item) => item.id !== id);
   setLocalData(ODA_QUESTIONNAIRES_KEY, filtered);
+  notifyCmsUpdate('questionnaires');
   return true;
 }
 
+// ----------------------------------------------------
+// HARDENED MEDIA UPLOAD (MIME + EXTENSION + MAGIC BYTES)
+// ----------------------------------------------------
 export async function uploadMediaFile(file: File): Promise<string> {
   const validation = validateMediaFile(file);
   if (!validation.valid || !validation.extension) {
     throw new Error(validation.error || 'Invalid media file.');
   }
 
-  const supabase = createClient();
-  if (supabase) {
-    try {
-      const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${validation.extension}`;
-      const filePath = `uploads/${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('oda-assets')
-        .upload(filePath, file);
-
-      if (!uploadError) {
-        const { data } = supabase.storage.from('oda-assets').getPublicUrl(filePath);
-        if (data?.publicUrl) {
-          return data.publicUrl;
-        }
-      }
-    } catch (e) {
-      console.warn('Supabase storage upload failed, converting to object URL locally', e);
-    }
+  const magicValid = await validateFileMagicBytes(file);
+  if (!magicValid) {
+    throw new Error(
+      'File content does not match its declared image or video format. Upload rejected for security.'
+    );
   }
 
-  return new Promise((resolve) => {
+  const supabase = createClient();
+  if (supabase) {
+    const fileName = `${generateUUID()}.${validation.extension}`;
+    const filePath = `uploads/${fileName}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('oda-assets')
+      .upload(filePath, file, {
+        contentType: file.type,
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      throw formatSupabaseWriteError('upload media file', uploadError);
+    }
+
+    const { data } = supabase.storage.from('oda-assets').getPublicUrl(filePath);
+    if (!data?.publicUrl) {
+      throw new Error('Failed to obtain public URL for uploaded media.');
+    }
+
+    return data.publicUrl;
+  }
+
+  // Offline local-only fallback (strictly small images only)
+  if (!file.type.startsWith('image/') || file.size > 2 * 1024 * 1024) {
+    throw new Error('Storage backend is not configured for large media or video uploads.');
+  }
+
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result as string);
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read image file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.readAsDataURL(file);
   });
 }

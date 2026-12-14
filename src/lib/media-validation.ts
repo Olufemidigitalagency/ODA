@@ -11,16 +11,15 @@ const ALLOWED_VIDEO_MIME_TYPES = new Set([
   'video/quicktime',
 ]);
 
-const ALLOWED_EXTENSIONS = new Set([
-  'jpg',
-  'jpeg',
-  'png',
-  'webp',
-  'gif',
-  'mp4',
-  'webm',
-  'mov',
-]);
+const MIME_TO_EXTENSIONS: Record<string, string[]> = {
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/png': ['png'],
+  'image/webp': ['webp'],
+  'image/gif': ['gif'],
+  'video/mp4': ['mp4'],
+  'video/webm': ['webm'],
+  'video/quicktime': ['mov'],
+};
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_VIDEO_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -37,11 +36,16 @@ export function validateMediaFile(file: File): { valid: boolean; error?: string;
     };
   }
 
-  if (!ext || !ALLOWED_EXTENSIONS.has(ext)) {
+  const allowedForMime = MIME_TO_EXTENSIONS[file.type] || [];
+  if (!ext || !allowedForMime.includes(ext)) {
     return {
       valid: false,
-      error: 'Invalid file extension.',
+      error: 'File extension does not match its content type.',
     };
+  }
+
+  if (file.size <= 0) {
+    return { valid: false, error: 'Cannot upload an empty file.' };
   }
 
   const maxSize = isVideo ? MAX_VIDEO_SIZE_BYTES : MAX_IMAGE_SIZE_BYTES;
@@ -55,6 +59,70 @@ export function validateMediaFile(file: File): { valid: boolean; error?: string;
   }
 
   return { valid: true, extension: ext };
+}
+
+export async function validateFileMagicBytes(file: File): Promise<boolean> {
+  try {
+    const buffer = await file.slice(0, 16).arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length < 4) return false;
+
+    switch (file.type) {
+      case 'image/jpeg':
+        return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+      case 'image/png':
+        return (
+          bytes.length >= 8 &&
+          bytes[0] === 0x89 &&
+          bytes[1] === 0x50 &&
+          bytes[2] === 0x4e &&
+          bytes[3] === 0x47 &&
+          bytes[4] === 0x0d &&
+          bytes[5] === 0x0a &&
+          bytes[6] === 0x1a &&
+          bytes[7] === 0x0a
+        );
+      case 'image/gif':
+        return (
+          bytes[0] === 0x47 &&
+          bytes[1] === 0x49 &&
+          bytes[2] === 0x46 &&
+          bytes[3] === 0x38
+        );
+      case 'image/webp':
+        return (
+          bytes.length >= 12 &&
+          bytes[0] === 0x52 &&
+          bytes[1] === 0x49 &&
+          bytes[2] === 0x46 &&
+          bytes[3] === 0x46 &&
+          bytes[8] === 0x57 &&
+          bytes[9] === 0x45 &&
+          bytes[10] === 0x42 &&
+          bytes[11] === 0x50
+        );
+      case 'video/webm':
+        return (
+          bytes[0] === 0x1a &&
+          bytes[1] === 0x45 &&
+          bytes[2] === 0xdf &&
+          bytes[3] === 0xa3
+        );
+      case 'video/mp4':
+      case 'video/quicktime':
+        return (
+          bytes.length >= 8 &&
+          bytes[4] === 0x66 &&
+          bytes[5] === 0x74 &&
+          bytes[6] === 0x79 &&
+          bytes[7] === 0x70
+        );
+      default:
+        return false;
+    }
+  } catch {
+    return false;
+  }
 }
 
 export function isSafeMediaUrl(rawUrl: string): boolean {
@@ -76,5 +144,19 @@ export function isSafeMediaUrl(rawUrl: string): boolean {
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
+  }
+}
+
+export function extractOdaStoragePath(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    const marker = '/storage/v1/object/public/oda-assets/';
+    const idx = parsed.pathname.indexOf(marker);
+    if (idx === -1) return null;
+    const relative = decodeURIComponent(parsed.pathname.slice(idx + marker.length));
+    if (!relative || relative.includes('..')) return null;
+    return relative;
+  } catch {
+    return null;
   }
 }

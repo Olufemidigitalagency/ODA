@@ -12,6 +12,7 @@ import { ClientVisionModal } from '../components/ClientVisionModal';
 import { Project, Review } from '../lib/supabase/types';
 import { fetchProjects, fetchReviews } from '../lib/data-store';
 import { createClient } from '../lib/supabase/client';
+import { subscribeToCmsUpdates } from '../lib/realtime-sync';
 
 export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -21,37 +22,39 @@ export default function Home() {
   // Vision Brief Modal
   const [isVisionModalOpen, setIsVisionModalOpen] = useState(false);
 
-  // Initial Data Load & Auto Sync on Focus
+  // Initial Data Load & Real-Time Sync across Admin / Supabase / Tabs
   useEffect(() => {
-    async function loadData() {
-      const [projData, revData] = await Promise.all([
-        fetchProjects(),
-        fetchReviews()
-      ]);
-      setProjects(projData);
-      setReviews(revData);
+    let active = true;
+
+    async function loadProjects() {
+      const projData = await fetchProjects();
+      if (active) setProjects(projData);
     }
-    loadData();
 
-    // Re-sync data when returning to landing page tab or after admin updates
-    const handleSync = () => {
-      loadData();
-    };
+    async function loadReviews() {
+      const revData = await fetchReviews();
+      if (active) setReviews(revData.filter((r) => r.approved !== false));
+    }
 
-    window.addEventListener('focus', handleSync);
-    window.addEventListener('storage', handleSync);
+    loadProjects();
+    loadReviews();
+
+    const unsubscribe = subscribeToCmsUpdates({
+      onProjectsChange: loadProjects,
+      onReviewsChange: loadReviews,
+    });
 
     // Check Supabase session
     const supabase = createClient();
     if (supabase) {
       supabase.auth.getUser().then(({ data }) => {
-        if (data?.user) setUser(data.user);
+        if (active && data?.user) setUser(data.user);
       });
     }
 
     return () => {
-      window.removeEventListener('focus', handleSync);
-      window.removeEventListener('storage', handleSync);
+      active = false;
+      unsubscribe();
     };
   }, []);
 
