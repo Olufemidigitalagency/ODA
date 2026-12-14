@@ -15,7 +15,7 @@ export function ProjectsSection({ projects }: ProjectsSectionProps) {
   const [activeMediaIndex, setActiveMediaIndex] = useState<number>(0);
   const [activeTabMedia, setActiveTabMedia] = useState<'video' | 'gallery'>('gallery');
 
-  const categories = ['All', 'Photography', 'Videography', 'Graphic Design', 'Campaigns'];
+  const categories = ['All', 'Photography', 'Videography', 'Graphic Design'];
 
   useEffect(() => {
     if (activeProject) {

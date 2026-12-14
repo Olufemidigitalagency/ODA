@@ -148,13 +148,14 @@ export function isSafeMediaUrl(rawUrl: string): boolean {
 }
 
 export function extractOdaStoragePath(url: string): string | null {
+  if (url.includes('..')) return null;
   try {
     const parsed = new URL(url);
     const marker = '/storage/v1/object/public/oda-assets/';
     const idx = parsed.pathname.indexOf(marker);
     if (idx === -1) return null;
     const relative = decodeURIComponent(parsed.pathname.slice(idx + marker.length));
-    if (!relative || relative.includes('..')) return null;
+    if (!relative || relative.includes('..') || !relative.startsWith('uploads/')) return null;
     return relative;
   } catch {
     return null;
