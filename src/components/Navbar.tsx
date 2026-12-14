@@ -4,13 +4,7 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Menu, X } from 'lucide-react';
 
-interface NavbarProps {
-  onOpenVisionModal: () => void;
-  user?: any;
-  onSignOut?: () => void;
-}
-
-export function Navbar({ onOpenVisionModal }: NavbarProps) {
+export function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
 
   const navLinks = [
@@ -53,16 +47,6 @@ export function Navbar({ onOpenVisionModal }: NavbarProps) {
             ))}
           </nav>
 
-          {/* Action Buttons */}
-          <div className="hidden md:flex items-center gap-3">
-            <button
-              onClick={onOpenVisionModal}
-              className="px-5 py-2 text-xs font-semibold uppercase tracking-wider bg-black text-white hover:bg-zinc-800 rounded-full transition-all duration-300 active:scale-95 shadow-lg shadow-black/10 cursor-pointer"
-            >
-              <span>Share Your Vision</span>
-            </button>
-          </div>
-
           {/* Mobile Menu Toggle */}
           <button
             onClick={() => setIsOpen(!isOpen)}
@@ -95,18 +79,6 @@ export function Navbar({ onOpenVisionModal }: NavbarProps) {
                   {link.label}
                 </a>
               ))}
-            </div>
-
-            <div className="flex flex-col gap-3 pt-6 border-t border-zinc-200">
-              <button
-                onClick={() => {
-                  setIsOpen(false);
-                  onOpenVisionModal();
-                }}
-                className="w-full py-3 text-sm font-semibold uppercase tracking-wider bg-black text-white rounded-xl flex items-center justify-center cursor-pointer"
-              >
-                <span>Share Your Vision</span>
-              </button>
             </div>
           </motion.div>
         )}

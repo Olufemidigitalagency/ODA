@@ -1,18 +1,10 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, Cormorant_Garamond } from 'next/font/google';
+import { Inter } from 'next/font/google';
 import './globals.css';
 
-const jakarta = Plus_Jakarta_Sans({
+const inter = Inter({
   subsets: ['latin'],
-  weight: ['300', '400', '500', '600', '700', '800'],
-  variable: '--font-jakarta',
-  display: 'swap',
-});
-
-const cormorant = Cormorant_Garamond({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600', '700'],
-  variable: '--font-cormorant',
+  variable: '--font-inter',
   display: 'swap',
 });
 
@@ -32,7 +24,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${cormorant.variable} light scroll-smooth`}>
+    <html lang="en" className={`${inter.variable} light scroll-smooth`}>
       <body className="bg-white text-zinc-900 antialiased font-sans">
         {children}
       </body>

@@ -1,13 +1,8 @@
 'use client';
 
 import { motion, Variants } from 'framer-motion';
-import { ArrowDownRight, MoveRight } from 'lucide-react';
 
-interface HeroSectionProps {
-  onOpenVisionModal: () => void;
-}
-
-export function HeroSection({ onOpenVisionModal }: HeroSectionProps) {
+export function HeroSection() {
   const letters = [
     { char: 'O', src: '/logo-letter-o.png' },
     { char: 'D', src: '/logo-letter-d.png' },
@@ -118,57 +113,8 @@ export function HeroSection({ onOpenVisionModal }: HeroSectionProps) {
               ODA (Olufemi Digital Agency) is a media agency that helps businesses and brands build a strong and professional presence online through quality visual media services.
             </p>
           </motion.div>
-
-          {/* Action Buttons */}
-          <motion.div
-            initial={{ opacity: 0, y: 25 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.95 }}
-            className="flex flex-wrap items-center gap-4 pt-4"
-          >
-            <button
-              onClick={onOpenVisionModal}
-              className="group px-8 py-4 rounded-full bg-zinc-900 text-white font-semibold text-xs uppercase tracking-widest flex items-center gap-3 hover:bg-black transition-all duration-300 shadow-xl shadow-zinc-900/10 active:scale-95 cursor-pointer"
-            >
-              <span>Vision Questionnaire</span>
-              <MoveRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-            </button>
-
-            <a
-              href="#projects"
-              className="group px-8 py-4 rounded-full glass-card border border-zinc-300 text-zinc-900 font-semibold text-xs uppercase tracking-widest flex items-center gap-3 hover:border-zinc-900 hover:bg-zinc-50 transition-all duration-300 active:scale-95 cursor-pointer shadow-sm"
-            >
-              <span>Explore Showcase</span>
-              <ArrowDownRight className="w-4 h-4 group-hover:translate-x-1 group-hover:translate-y-1 transition-transform" />
-            </a>
-          </motion.div>
         </div>
       </div>
-
-      {/* Bottom Metric Highlights */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.8, delay: 1.1 }}
-        className="max-w-7xl mx-auto w-full pt-16 border-t border-zinc-200/80 grid grid-cols-2 md:grid-cols-4 gap-6 font-mono text-zinc-600 text-xs relative z-10"
-      >
-        <div>
-          <p className="text-zinc-500 text-[10px] uppercase tracking-widest mb-1">MEDIA SERVICES</p>
-          <p className="text-xl text-zinc-900 font-bold font-mono">4-IN-1 PARTNER</p>
-        </div>
-        <div>
-          <p className="text-zinc-500 text-[10px] uppercase tracking-widest mb-1">CLIENT VISION PROCESS</p>
-          <p className="text-xl text-zinc-900 font-bold font-mono">REFINED IDEAS</p>
-        </div>
-        <div>
-          <p className="text-zinc-500 text-[10px] uppercase tracking-widest mb-1">CORE STANDARD</p>
-          <p className="text-xl text-zinc-900 font-bold font-mono">EXCELLENCE</p>
-        </div>
-        <div>
-          <p className="text-zinc-500 text-[10px] uppercase tracking-widest mb-1">AGENCY BRAND</p>
-          <p className="text-xl text-zinc-900 font-bold font-mono">OLUFEMI DIGITAL</p>
-        </div>
-      </motion.div>
     </section>
   );
 }

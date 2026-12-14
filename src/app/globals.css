@@ -11,15 +11,26 @@
     --accent: #09090b;
   }
 
+  html {
+    font-family: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
+  }
+
   body {
     background-color: var(--background);
     color: var(--foreground);
-    font-family: var(--font-jakarta), var(--font-inter), system-ui, -apple-system, sans-serif;
+    font-family: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
   }
 
-  .font-serif, .font-display {
-    font-family: var(--font-cormorant), Georgia, serif;
+  .font-sans,
+  .font-serif,
+  .font-display,
+  .font-mono {
+    font-family: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
+  }
+
+  .font-serif,
+  .font-display {
     letter-spacing: -0.01em;
   }
 }

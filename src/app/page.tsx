@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Preloader } from '../components/Preloader';
 import { Navbar } from '../components/Navbar';
 import { HeroSection } from '../components/HeroSection';
 import { AboutSection } from '../components/AboutSection';
@@ -66,24 +65,17 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-white text-zinc-900 overflow-x-hidden selection:bg-black selection:text-white">
-      {/* Animated Screen Preloader */}
-      <Preloader />
-
       {/* Glass Header */}
-      <Navbar
-        onOpenVisionModal={() => setIsVisionModalOpen(true)}
-      />
+      <Navbar />
 
       {/* Hero Section */}
-      <HeroSection
-        onOpenVisionModal={() => setIsVisionModalOpen(true)}
-      />
+      <HeroSection />
 
-      {/* About Section: Vision, Mission & Differentiators */}
-      <AboutSection onOpenVisionModal={() => setIsVisionModalOpen(true)} />
+      {/* About Section: Vision & Mission */}
+      <AboutSection />
 
-      {/* Services Scope: Photography, Videography, Graphic Design, Strategy */}
-      <ServicesSection onOpenVisionModal={() => setIsVisionModalOpen(true)} />
+      {/* Services Scope: Photography, Videography, Graphic Design */}
+      <ServicesSection />
 
       {/* Selected Works Portfolio */}
       <ProjectsSection projects={projects} />
@@ -92,7 +84,7 @@ export default function Home() {
       <ReviewsSection reviews={reviews} />
 
       {/* Footer & Inquiry CTA */}
-      <FooterSection />
+      <FooterSection onOpenVisionModal={() => setIsVisionModalOpen(true)} />
 
       {/* Client Vision Questionnaire Modal */}
       <ClientVisionModal

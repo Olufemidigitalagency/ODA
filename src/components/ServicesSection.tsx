@@ -2,9 +2,9 @@
 
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Camera, Video, Palette, Compass, CheckCircle2 } from 'lucide-react';
+import { Camera, Video, Palette, CheckCircle2 } from 'lucide-react';
 
-export function ServicesSection({ onOpenVisionModal }: { onOpenVisionModal?: () => void }) {
+export function ServicesSection() {
   const [activeService, setActiveService] = useState(0);
 
   const services = [
@@ -12,57 +12,38 @@ export function ServicesSection({ onOpenVisionModal }: { onOpenVisionModal?: () 
       id: '01',
       title: 'PHOTOGRAPHY',
       icon: Camera,
-      tagline: 'CAPTURING YOUR BRAND WITH PRECISION',
-      description: 'High-impact commercial, corporate, and editorial photography that communicates quality and builds instant credibility.',
       deliverables: [
-        'Brand & Commercial Photography',
-        'Corporate Event Photography',
-        'Headshots & Professional Portraits',
-        'Campaign Photography',
-        'Product Pictures & Studio Shoots'
+        'Business & Brand Photos',
+        'Event & Conference Photos',
+        'Portrait & Team Headshots',
+        'Marketing & Ad Photos',
+        'Product & Studio Photos',
       ],
     },
     {
       id: '02',
       title: 'VIDEOGRAPHY',
       icon: Video,
-      tagline: 'CINEMATIC MOTION THAT SELLS & INSPIRES',
-      description: 'End-to-end video production from high-converting product ads and talking heads to documentary event highlights.',
       deliverables: [
-        'Campaign Videos & Promotional Ads',
-        'Event Video Highlights & Documentation',
-        'Talking Head & Interview Videos',
-        'Product & E-Commerce Advertising Videos',
+        'Marketing & Ad Videos',
+        'Event Highlight & Recap Videos',
+        'Interview & Speaking Videos',
+        'Product & Online Store Videos',
         'Social Media Videos & Reels',
-        'Behind-the-Scenes (BTS) Videos'
+        'Behind-the-Scenes Videos',
       ],
     },
     {
       id: '03',
       title: 'GRAPHIC DESIGN',
       icon: Palette,
-      tagline: 'ELEGANT VISUAL SYSTEM & PROMOTIONAL ASSETS',
-      description: 'Custom flyer designs, high-engagement social carousel slides, presentation decks, and brand identity systems.',
       deliverables: [
-        'Flyer & Promotional Designs',
-        'Carousel & Slide Designs (Social Media)',
-        'Logo Design & Visual Identity',
-        'Seasonal & Occasion Designs',
-        'Presentation Decks & Pitch Material',
-        'Event & Campaign Graphics'
-      ],
-    },
-    {
-      id: '04',
-      title: 'VISION & STRATEGY',
-      icon: Compass,
-      tagline: 'WE UNDERSTAND & REFINE YOUR VISION',
-      description: 'Our Client Vision Questionnaire guides your ideas into a clear, structured creative direction with one reliable media partner.',
-      deliverables: [
-        'Client Vision Questionnaire Assessment',
-        'Concept Development & Idea Refinement',
-        'One Media Partner Management',
-        'Omnichannel Visual Content Strategy'
+        'Flyers & Promotional Posters',
+        'Social Media Post & Slide Designs',
+        'Logos & Brand Design',
+        'Holiday & Special Event Designs',
+        'Business Slides & Presentations',
+        'Event & Ad Graphics',
       ],
     },
   ];
@@ -127,7 +108,7 @@ export function ServicesSection({ onOpenVisionModal }: { onOpenVisionModal?: () 
                 transition={{ duration: 0.4 }}
                 className="p-8 md:p-12 rounded-3xl border border-zinc-200/90 bg-[#fafafa] relative overflow-hidden shadow-[0_10px_40px_rgba(0,0,0,0.03)]"
               >
-                <div className="flex items-center justify-between mb-8">
+                <div className="flex items-center justify-between mb-6">
                   <span className="font-mono text-3xl md:text-5xl font-bold text-zinc-300">
                     {services[activeService].id}
                   </span>
@@ -139,21 +120,9 @@ export function ServicesSection({ onOpenVisionModal }: { onOpenVisionModal?: () 
                   </div>
                 </div>
 
-                <span className="text-[10px] font-mono tracking-widest uppercase text-zinc-500 font-medium block mb-1">
-                  {services[activeService].tagline}
-                </span>
-
-                <h3 className="text-2xl md:text-4xl font-black uppercase text-zinc-900 mb-4 tracking-tight">
-                  {services[activeService].title}
-                </h3>
-
-                <p className="text-zinc-600 text-base md:text-lg font-light leading-relaxed mb-8">
-                  {services[activeService].description}
-                </p>
-
                 <div className="space-y-4 pt-6 border-t border-zinc-200">
                   <p className="text-xs uppercase tracking-widest font-mono text-zinc-500 font-medium">SCOPE & CAPABILITIES</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     {services[activeService].deliverables.map((item, idx) => (
                       <div key={idx} className="flex items-center gap-2.5 text-xs md:text-sm text-zinc-700 font-light">
                         <CheckCircle2 className="w-4 h-4 text-zinc-900 shrink-0" />
@@ -162,15 +131,6 @@ export function ServicesSection({ onOpenVisionModal }: { onOpenVisionModal?: () 
                     ))}
                   </div>
                 </div>
-
-                {activeService === 3 && onOpenVisionModal && (
-                  <button
-                    onClick={onOpenVisionModal}
-                    className="mt-8 w-full py-4 rounded-full bg-zinc-900 text-white font-semibold text-xs uppercase tracking-widest hover:bg-black transition-all flex items-center justify-center gap-2 shadow-lg active:scale-95 cursor-pointer"
-                  >
-                    <span>Start Client Vision Questionnaire</span>
-                  </button>
-                )}
               </motion.div>
             </AnimatePresence>
           </div>
